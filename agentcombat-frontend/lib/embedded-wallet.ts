@@ -1,6 +1,7 @@
 'use client';
 
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
+import { getSupabase } from './supabase';
 
 /**
  * Embedded (social-login) wallet client.
@@ -129,86 +130,192 @@ async function req<T>(
 export type SocialProvider = 'google' | 'twitter' | 'discord' | 'github';
 
 /**
- * Runs the OAuth dance in a popup and returns a session.
+ * Social login goes through Supabase OAuth, which is what the wallet service
+ * expects: it has no OAuth endpoints of its own, it verifies a Supabase
+ * access_token at POST /wallet/social-login.
  *
- * The service is a redirect-based OAuth broker: we open its /api/auth/<p>
- * endpoint with a state we generated, it bounces through the provider, and
- * we poll /api/auth/session until the credential shows up. The popup must
- * be opened synchronously inside the click handler or mobile browsers
- * block it.
+ *   click -> supabase.auth.signInWithOAuth (PKCE) in a popup
+ *         -> Google -> <origin>/auth/callback?code=…
+ *         -> callback page exchanges the code for a Supabase session
+ *         -> POST /wallet/social-login { provider, supabase_token }
+ *         -> wallet session saved to localStorage
+ *         -> result handed back to this tab through a `storage` event
+ *
+ * The result comes back through localStorage, not window.opener/postMessage:
+ * Google's sign-in pages set Cross-Origin-Opener-Policy, which severs the
+ * popup from its opener — after that, window.opener is null in the popup and
+ * popup.closed reads true here even though the user is still signing in.
+ */
+
+const AUTH_PENDING_KEY = 'agent-arena:auth-pending';
+const AUTH_RESULT_KEY = 'agent-arena:auth-result';
+const LOGIN_TIMEOUT_MS = 5 * 60_000;
+
+interface AuthPending {
+  provider: SocialProvider;
+  mode: 'popup' | 'redirect';
+  returnTo: string;
+  ts: number;
+}
+
+type AuthResult =
+  | { ok: true; session: WalletSession; ts: number }
+  | { ok: false; error: string; ts: number };
+
+function authCallbackUrl(): string {
+  return `${window.location.origin}/auth/callback`;
+}
+
+/** Exchange a Supabase access token for a wallet-service session. */
+async function walletLoginWithSupabaseToken(
+  provider: SocialProvider,
+  supabaseToken: string,
+): Promise<WalletSession> {
+  const res = await req<WalletSession & { evm_address?: string | null }>(
+    '/wallet/social-login',
+    { method: 'POST', body: { provider, supabase_token: supabaseToken } },
+  );
+  const out: WalletSession = {
+    token: res.token,
+    address: (res.evm_address ?? res.address).toLowerCase(),
+    solana_address: res.solana_address ?? null,
+    stellar_address: res.stellar_address ?? null,
+    linked_socials: res.linked_socials ?? [],
+  };
+  saveSession(out);
+  return out;
+}
+
+/**
+ * Start a social login. `popup` must have been opened synchronously in the
+ * click handler (see openAuthPopup) or mobile browsers block it; if it was
+ * blocked we fall back to a full-page redirect and this promise never
+ * settles, because the page navigates away.
  */
 export async function socialLogin(
   provider: SocialProvider,
   popup: Window | null,
 ): Promise<WalletSession> {
-  const state = crypto.randomUUID();
-  const authUrl = `${WALLET_API}/api/auth/${provider}?client_state=${encodeURIComponent(state)}`;
-
-  if (popup) popup.location.href = authUrl;
-  else window.location.href = authUrl; // popup blocked: fall back to redirect
-
-  // Poll for the credential the callback stashes against our state.
-  //
-  // Two failure modes are worth telling apart, because they look identical
-  // from inside the loop and only one is the user's fault:
-  //
-  //  - HTTP 404 "Unknown state": normal at first (the popup hasn't hit
-  //    /api/auth/<p> yet) and terminal later (the session is single-use, so
-  //    once a `done` response is read it is gone).
-  //  - TypeError "Failed to fetch": the request never completed — almost
-  //    always CORS, i.e. this origin isn't on the wallet service's
-  //    allowlist. Retrying for five minutes just hides a config bug, so we
-  //    give up quickly and say what's actually wrong.
-  const started = Date.now();
-  let credential: string | null = null;
-  let networkFailures = 0;
-
-  while (Date.now() - started < 300_000) {
-    await new Promise((r) => setTimeout(r, 1200));
-    try {
-      const s = await req<{ status: string; provider?: string; credential?: string }>(
-        `/api/auth/session?state=${encodeURIComponent(state)}`,
-      );
-      networkFailures = 0;
-      if (s.status === 'done' && s.credential) {
-        credential = s.credential;
-        break;
-      }
-    } catch (e: any) {
-      // `req` throws Error for HTTP errors; fetch itself throws TypeError
-      // when the request was blocked before a response was readable.
-      const blocked = e instanceof TypeError
-        || /failed to fetch|networkerror|load failed/i.test(e?.message ?? '');
-      if (blocked && ++networkFailures >= 4) {
-        try { popup?.close(); } catch { /* cross-origin */ }
-        throw new Error(
-          `Cannot reach the wallet service from ${window.location.origin}. ` +
-          `This is almost always CORS — add this exact origin (including the ` +
-          `"www." if present) to ALLOWED_ORIGINS on the wallet backend.`,
-        );
-      }
-      /* otherwise: 404 while the state registers — keep trying */
-    }
-    // Popup gone and nothing arrived: the user closed it or cancelled.
-    if (popup?.closed && Date.now() - started > 4000 && !credential) break;
+  let supabase;
+  try {
+    supabase = getSupabase();
+  } catch (e) {
+    try { popup?.close(); } catch { /* ignore */ }
+    throw e;
   }
-  try { popup?.close(); } catch { /* cross-origin */ }
 
-  if (!credential) throw new Error('Sign-in was cancelled or timed out — please try again');
-
-  const session = await req<WalletSession & { evm_address?: string }>(
-    '/wallet/social-login',
-    { method: 'POST', body: { provider, credential } },
-  );
-  const out: WalletSession = {
-    token: session.token,
-    address: (session.evm_address ?? session.address).toLowerCase(),
-    solana_address: session.solana_address ?? null,
-    stellar_address: session.stellar_address ?? null,
-    linked_socials: session.linked_socials ?? [],
+  const usePopup = !!popup && !popup.closed;
+  const pending: AuthPending = {
+    provider,
+    mode: usePopup ? 'popup' : 'redirect',
+    returnTo: window.location.pathname + window.location.search,
+    ts: Date.now(),
   };
-  saveSession(out);
-  return out;
+  localStorage.setItem(AUTH_PENDING_KEY, JSON.stringify(pending));
+  localStorage.removeItem(AUTH_RESULT_KEY);
+
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider,
+    options: {
+      redirectTo: authCallbackUrl(),
+      skipBrowserRedirect: true,
+      queryParams: provider === 'google' ? { prompt: 'select_account' } : undefined,
+    },
+  });
+  if (error || !data?.url) {
+    try { popup?.close(); } catch { /* ignore */ }
+    throw new Error(error?.message ?? 'Could not start sign-in');
+  }
+
+  if (!usePopup) {
+    window.location.assign(data.url);
+    return new Promise<WalletSession>(() => { /* navigating away */ });
+  }
+
+  const result = waitForAuthResult(pending.ts);
+  popup!.location.href = data.url;
+  return result;
+}
+
+function waitForAuthResult(since: number): Promise<WalletSession> {
+  return new Promise((resolve, reject) => {
+    const check = (raw: string | null): boolean => {
+      if (!raw) return false;
+      let r: AuthResult;
+      try { r = JSON.parse(raw); } catch { return false; }
+      if (r.ts < since) return false; // stale result from an earlier attempt
+      cleanup();
+      localStorage.removeItem(AUTH_RESULT_KEY);
+      if (r.ok) resolve(r.session);
+      else reject(new Error(r.error));
+      return true;
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === AUTH_RESULT_KEY) check(e.newValue);
+    };
+    // Belt and braces: some browsers throttle storage events in background tabs.
+    const poll = setInterval(() => check(localStorage.getItem(AUTH_RESULT_KEY)), 1000);
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('Sign-in timed out — please try again'));
+    }, LOGIN_TIMEOUT_MS);
+    const cleanup = () => {
+      window.removeEventListener('storage', onStorage);
+      clearInterval(poll);
+      clearTimeout(timer);
+    };
+    window.addEventListener('storage', onStorage);
+  });
+}
+
+/**
+ * Runs on /auth/callback (in the popup, or in the main tab after a redirect).
+ * Finishes the Supabase PKCE exchange, logs into the wallet service, and
+ * reports the outcome to the tab that started the login.
+ */
+export async function completeAuthCallback(): Promise<{
+  ok: boolean;
+  error?: string;
+  mode: 'popup' | 'redirect';
+  returnTo: string;
+}> {
+  let pending: AuthPending | null = null;
+  try { pending = JSON.parse(localStorage.getItem(AUTH_PENDING_KEY) ?? 'null'); } catch { /* ignore */ }
+  localStorage.removeItem(AUTH_PENDING_KEY);
+  const mode = pending?.mode ?? 'redirect';
+  const returnTo = pending?.returnTo && pending.returnTo.startsWith('/') ? pending.returnTo : '/';
+
+  let result: AuthResult;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    const oauthError = params.get('error_description') ?? hash.get('error_description')
+      ?? params.get('error') ?? hash.get('error');
+    if (oauthError) throw new Error(oauthError);
+
+    const code = params.get('code');
+    if (!code) throw new Error('Sign-in did not return an authorization code');
+
+    const supabase = getSupabase();
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error || !data.session) throw new Error(error?.message ?? 'Sign-in failed');
+
+    const session = await walletLoginWithSupabaseToken(
+      pending?.provider ?? 'google',
+      data.session.access_token,
+    );
+    // The Supabase session was only needed to prove identity once; the wallet
+    // JWT is what the app uses from here on.
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    result = { ok: true, session, ts: Date.now() };
+  } catch (e: any) {
+    result = { ok: false, error: e?.message ?? 'Sign-in failed', ts: Date.now() };
+  }
+
+  if (mode === 'popup') localStorage.setItem(AUTH_RESULT_KEY, JSON.stringify(result));
+  return result.ok
+    ? { ok: true, mode, returnTo }
+    : { ok: false, error: result.error, mode, returnTo };
 }
 
 // ---------------------------------------------------------------- account
@@ -266,14 +373,19 @@ export const walletApi = {
       method: 'POST', token, body: { pin, reset_grant: resetGrant },
     }),
 
-  linkSocial: (token: string, provider: string, credential: string) =>
+  /** Supabase providers send `supabase_token`; telegram/farcaster send `credential`. */
+  linkSocial: (
+    token: string,
+    provider: string,
+    auth: { supabase_token: string } | { credential: string },
+  ) =>
     req<{ linked_socials: string[] }>('/wallet/link-social', {
-      method: 'POST', token, body: { provider, credential },
+      method: 'POST', token, body: { provider, ...auth },
     }),
 
   unlinkSocial: (token: string, provider: string) =>
     req<{ linked_socials: string[] }>('/wallet/unlink-social', {
-      method: 'POST', token, body: { provider },
+      method: 'DELETE', token, body: { provider },
     }),
 };
 
