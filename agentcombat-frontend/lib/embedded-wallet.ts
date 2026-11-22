@@ -29,7 +29,7 @@ import { getSupabase } from './supabase';
 
 const WALLET_API =
   process.env.NEXT_PUBLIC_WALLET_API ??
-  'https://thoughtful-carmencita-faucetdrops-02a54589.koyeb.app';
+  'https://wallet-9r0t.onrender.com';
 
 const SESSION_KEY = 'agent-arena:wallet-session';
 
