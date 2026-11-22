@@ -29,7 +29,7 @@ import { getSupabase } from './supabase';
 
 const WALLET_API =
   process.env.NEXT_PUBLIC_WALLET_API ??
-  'https://wallet-9r0t.onrender.com';
+  'https://thoughtful-carmencita-faucetdrops-02a54589.koyeb.app';
 
 const SESSION_KEY = 'agent-arena:wallet-session';
 
@@ -134,9 +134,9 @@ export type SocialProvider = 'google' | 'twitter' | 'discord' | 'github';
  * expects: it has no OAuth endpoints of its own, it verifies a Supabase
  * access_token at POST /wallet/social-login.
  *
- *   click -> supabase.auth.signInWithOAuth (PKCE) in a popup
- *         -> Google -> <origin>/auth/callback?code=…
- *         -> callback page exchanges the code for a Supabase session
+ *   click -> supabase.auth.signInWithOAuth (implicit flow) in a popup
+ *         -> Google -> <origin>/auth/callback#access_token=…
+ *         -> callback page reads the token from the URL hash
  *         -> POST /wallet/social-login { provider, supabase_token }
  *         -> wallet session saved to localStorage
  *         -> result handed back to this tab through a `storage` event
@@ -270,8 +270,8 @@ function waitForAuthResult(since: number): Promise<WalletSession> {
 
 /**
  * Runs on /auth/callback (in the popup, or in the main tab after a redirect).
- * Finishes the Supabase PKCE exchange, logs into the wallet service, and
- * reports the outcome to the tab that started the login.
+ * Takes the Supabase access_token from the URL hash, logs into the wallet
+ * service, and reports the outcome to the tab that started the login.
  */
 export async function completeAuthCallback(): Promise<{
   ok: boolean;
@@ -289,24 +289,28 @@ export async function completeAuthCallback(): Promise<{
   try {
     const params = new URLSearchParams(window.location.search);
     const hash = new URLSearchParams(window.location.hash.slice(1));
+    // Don't leave the token sitting in the address bar or browser history.
+    window.history.replaceState(null, '', window.location.pathname);
+
     const oauthError = params.get('error_description') ?? hash.get('error_description')
       ?? params.get('error') ?? hash.get('error');
     if (oauthError) throw new Error(oauthError);
 
-    const code = params.get('code');
-    if (!code) throw new Error('Sign-in did not return an authorization code');
+    const accessToken = hash.get('access_token');
+    if (!accessToken) {
+      throw new Error(
+        params.get('code')
+          ? 'Sign-in came back in the old format — refresh the page and try again'
+          : 'Sign-in did not return an access token',
+      );
+    }
 
-    const supabase = getSupabase();
-    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-    if (error || !data.session) throw new Error(error?.message ?? 'Sign-in failed');
-
+    // The Supabase token only proves identity once; the wallet JWT is what
+    // the app uses from here on.
     const session = await walletLoginWithSupabaseToken(
       pending?.provider ?? 'google',
-      data.session.access_token,
+      accessToken,
     );
-    // The Supabase session was only needed to prove identity once; the wallet
-    // JWT is what the app uses from here on.
-    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
     result = { ok: true, session, ts: Date.now() };
   } catch (e: any) {
     result = { ok: false, error: e?.message ?? 'Sign-in failed', ts: Date.now() };
