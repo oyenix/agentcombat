@@ -189,7 +189,7 @@ pub mod AgentNFT {
             assert(self.agent_count.entry(caller).read() < MAX_AGENTS_PER_WALLET, 'MAX_AGENTS_REACHED');
             assert(name.len() <= 32, 'NAME_TOO_LONG');
 
-            let token_id = self.next_token_id.read();
+            let token_id: u256 = self.next_token_id.read();
             self.next_token_id.write(token_id + 1);
 
             let seed = derive_seed(caller.into(), token_id.low.into(), 0);

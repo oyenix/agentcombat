@@ -148,8 +148,9 @@ def main() -> None:
             "setPrice will revert with OwnableUnauthorizedAccount."
         )
 
-    bot_usd = 9.7
-    print(f"BOT/USD  = {bot_usd}")
+    from app.chain.eth_price import fetch_eth_usd
+    bot_usd = fetch_eth_usd()
+    print(f"ETH/USD  = {bot_usd}")
     print(f"Chain ID = {w3.eth.chain_id}")
     print(f"Signer   = {account.address}")
     print(f"Shop     = {shop_address}\n")

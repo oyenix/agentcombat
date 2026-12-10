@@ -147,7 +147,7 @@ export function RewardsView() {
           <Button size="sm" disabled={busy === g.game_id} onClick={() => reclaim(g.game_id)}>
             {busy === g.game_id
               ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              : `Reclaim ${bot(g.stake_wei)} BOT`}
+              : `Reclaim ${bot(g.stake_wei)} ETH`}
           </Button>
         )}
       </Section>
@@ -178,14 +178,14 @@ export function RewardsView() {
           icon={Trophy}
           tone="success"
           empty=""
-          hint={owed > 0 ? `${owed.toFixed(2)} BOT paid out to this wallet.` : undefined}
+          hint={owed > 0 ? `${owed.toFixed(2)} ETH paid out to this wallet.` : undefined}
           rows={settled}
         >
           {(g) => (
             <span className={cn('font-display text-xs font-bold',
               g.player_won ? 'text-success' : 'text-muted-foreground')}>
               {g.player_won
-                ? `+${(Number(formatEther(BigInt(g.stake_wei))) * 1.8).toFixed(2)} BOT`
+                ? `+${(Number(formatEther(BigInt(g.stake_wei))) * 1.8).toFixed(2)} ETH`
                 : 'Lost'}
             </span>
           )}
@@ -260,7 +260,7 @@ function Section({
               <div className="min-w-0">
                 <div className="font-display text-sm">Game #{g.game_id}</div>
                 <div className="text-xs text-muted-foreground">
-                  {bot(g.stake_wei)} BOT staked
+                  {bot(g.stake_wei)} ETH staked
                   {g.agent_id ? ` · agent #${g.agent_id}` : ''}
                 </div>
               </div>

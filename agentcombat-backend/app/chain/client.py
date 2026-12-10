@@ -1,4 +1,4 @@
-"""Web3 client for BOT Chain + minimal contract ABIs."""
+"""Web3 client for Base Sepolia + minimal contract ABIs."""
 
 from web3 import Web3
 from web3.middleware import ExtraDataToPOAMiddleware
@@ -315,7 +315,7 @@ SHOP_ABI = [
 
 def get_w3() -> Web3:
     w3 = Web3(Web3.HTTPProvider(get_settings().rpc_url))
-    # BOT Chain's block headers carry >32-byte extraData (multi-validator
+    # Base Sepolia's block headers carry >32-byte extraData (multi-validator
     # PoA seal). Without this, ANY call that reads a block — including
     # build_transaction()'s automatic EIP-1559 fee lookup, which every
     # _send_tx() triggers — raises ExtraDataLengthError and the tx is

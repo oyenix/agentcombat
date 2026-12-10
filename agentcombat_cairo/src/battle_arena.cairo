@@ -237,7 +237,7 @@ pub mod BattleArena {
 
             pull(self.bot_token.read(), caller, get_contract_address(), stake);
 
-            let battle_id = self.next_battle_id.read();
+            let battle_id: u256 = self.next_battle_id.read();
             self.next_battle_id.write(battle_id + 1);
             self
                 .battles
@@ -326,7 +326,7 @@ pub mod BattleArena {
             let target = nft.owner_of(target_agent);
             assert(target != caller, 'SELF_BATTLE');
 
-            let battle_id = self.next_battle_id.read();
+            let battle_id: u256 = self.next_battle_id.read();
             self.next_battle_id.write(battle_id + 1);
             let seed = derive_seed(battle_id.low.into(), my_agent.low.into(), target_agent.low.into());
             self

@@ -7,9 +7,9 @@ class Settings(BaseSettings):
     # Database — Supabase Postgres in prod, sqlite for local dev
     database_url: str = "sqlite+aiosqlite:///./agent_arena.db"
 
-    # BOT Chain
+    # Base Sepolia
     rpc_url: str = "https://sepolia.base.org"
-    chain_id: int = 677
+    chain_id: int = 84532
     agent_nft_address: str = ""
     battle_arena_address: str = ""
     tournament_address: str = ""
@@ -21,34 +21,22 @@ class Settings(BaseSettings):
     # Backend game-signer key (NEVER the deployer key)
     game_server_private_key: str = ""
 
-    # Market fallback only: BOT/USD used when the live BDEX price fetch
     # fails and there is no cached value yet. Live price wins otherwise.
-    # Until the real BDEX addresses below are confirmed, THIS is the price
     # the whole game uses — keep it current.
-    bot_usd_price: float = 9.7
 
-    # BDEX pair lookup for the live WBOT/USD price. This kept its own RPC
     # from when the game ran on testnet and the pair only existed on
     # mainnet; both now point at mainnet, but the split is left in place so
-    # the price feed can be moved without touching the game RPC. Override
-    # any of these via env: PRICE_RPC_URL / BDEX_FACTORY_ADDRESS /
-    # WBOT_ADDRESS / STABLE_ADDRESS / STABLE_DECIMALS.
-    price_rpc_url: str = "https://sepolia.base.org"
-    bdex_factory_address: str = "0x117115f3B72C8d1989178089A67D0C26f8EE0AA3"
-    wbot_address: str = "0xD5452816194a3784dBa983426cCe7c122F4abd30"
-    stable_address: str = "0xaBabc7Ddc03e501d190C676BF3d92ef0e6e87a3C"
-    stable_decimals: int = 6
 
     # Listener
     poll_interval_seconds: float = 2.0
 
-    # Log-scan bounds. rpc.bohr.life rejects any eth_getLogs spanning more
+    # Log-scan bounds. Public RPCs may reject any eth_getLogs spanning more
     # than 5000 blocks ("block range greater than 5000 max"), so every scan
     # is walked in chunks. deploy_block is where AgentNFT was deployed —
     # nothing this game cares about exists before it, and starting from 0
     # would mean thousands of useless round-trips. Override via
     # DEPLOY_BLOCK / LOG_CHUNK_BLOCKS when redeploying the contracts.
-    deploy_block: int = 18602544  # AgentNFT on BOT Chain mainnet (677)
+    deploy_block: int = 0  # set DEPLOY_BLOCK to your Base Sepolia AgentNFT block
     log_chunk_blocks: int = 5000
 
     cors_origins: str = "https://www.agentcombat.xyz"

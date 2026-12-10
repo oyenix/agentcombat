@@ -55,7 +55,7 @@ export function SoloView() {
       const staked = Number(stake) > 0;
       setLastResult({
         won: game.player_won,
-        payout: staked && game.player_won ? `${(Number(stake) * 1.8).toFixed(2)} BOT` : '',
+        payout: staked && game.player_won ? `${(Number(stake) * 1.8).toFixed(2)} ETH` : '',
       });
     } catch (e: any) {
       toast.error(e?.shortMessage ?? e?.message ?? 'Play failed');
@@ -78,7 +78,7 @@ export function SoloView() {
       <div>
         <h1 className="font-display text-2xl font-bold tracking-wide sm:text-3xl">SOLO · VS THE HOUSE</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          House bots are real on-chain agents — they gain XP and evolve too. Play free, or stake BOT and win <span className="text-primary font-semibold">1.8x</span> if you beat them.
+          House bots are real on-chain agents — they gain XP and evolve too. Play free, or stake ETH and win <span className="text-primary font-semibold">1.8x</span> if you beat them.
         </p>
       </div>
 
@@ -97,7 +97,7 @@ export function SoloView() {
           <div className="flex items-center gap-2 text-sm">
             <Coins className="h-4 w-4 text-muted-foreground" />
             <Input value={stake} onChange={(e) => setStake(e.target.value)} className="h-8 w-24 bg-background/60 text-right" />
-            <span className="text-muted-foreground">BOT stake (0 = free)</span>
+            <span className="text-muted-foreground">ETH stake (0 = free)</span>
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -111,7 +111,7 @@ export function SoloView() {
                 </div>
               </div>
               <Button size="sm" disabled={busy !== null || !selected} onClick={() => play(b.token_id)}>
-                {busy === b.token_id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <><BotIcon className="mr-1 h-3.5 w-3.5" /> Fight{Number(stake) > 0 ? ` · ${stake} BOT` : ' free'}</>}
+                {busy === b.token_id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <><BotIcon className="mr-1 h-3.5 w-3.5" /> Fight{Number(stake) > 0 ? ` · ${stake} ETH` : ' free'}</>}
               </Button>
             </div>
           ))}

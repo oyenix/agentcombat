@@ -2,22 +2,12 @@ import {
   createPublicClient,
   createWalletClient,
   custom,
-  defineChain,
   http,
 } from 'viem';
+import { baseSepolia } from 'viem/chains';
 import { getSigningAccount } from './embedded-wallet';
 
-export const botchain = defineChain({
-  id: Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? 677),
-  name: 'BOT Chain',
-  nativeCurrency: { name: 'BOT', symbol: 'BOT', decimals: 18 },
-  rpcUrls: {
-    default: { http: [process.env.NEXT_PUBLIC_RPC_URL ?? ''] },
-  },
-  blockExplorers: {
-    default: { name: 'BotScan', url: 'https://scan.botchain.ai' },
-  },
-});
+export { baseSepolia };
 
 let _publicClient: ReturnType<typeof createPublicClient> | null = null;
 
@@ -25,9 +15,9 @@ let _publicClient: ReturnType<typeof createPublicClient> | null = null;
 export function getPublicClient() {
   if (!_publicClient) {
     _publicClient = createPublicClient({
-      chain: botchain,
+      chain: baseSepolia,
       transport: http(
-        process.env.NEXT_PUBLIC_RPC_URL || 'http://localhost:8545',
+        process.env.NEXT_PUBLIC_RPC_URL || 'https://sepolia.base.org',
       ),
     });
   }
@@ -48,26 +38,26 @@ export function getWalletClient() {
   if (local) {
     return createWalletClient({
       account: local,
-      chain: botchain,
-      transport: http(process.env.NEXT_PUBLIC_RPC_URL || 'http://localhost:8545'),
+      chain: baseSepolia,
+      transport: http(process.env.NEXT_PUBLIC_RPC_URL || 'https://sepolia.base.org'),
     });
   }
   if (typeof window === 'undefined' || !(window as any).ethereum) return null;
   return createWalletClient({
-    chain: botchain,
+    chain: baseSepolia,
     transport: custom((window as any).ethereum),
   });
 }
 
-/** Prompt the wallet to add/switch to BOT Chain. */
+/** Prompt the wallet to add/switch to Base Sepolia. */
 export async function ensureChain(): Promise<void> {
-  // Embedded wallets are pinned to botchain by construction — there is no
+  // Embedded wallets are pinned to baseSepolia by construction — there is no
   // provider to switch, and calling into an unrelated injected wallet here
   // would pop MetaMask at a player who deliberately chose Google sign-in.
   if (getSigningAccount()) return;
   const eth = (window as any).ethereum;
   if (!eth) return;
-  const hex = `0x${botchain.id.toString(16)}`;
+  const hex = `0x${baseSepolia.id.toString(16)}`;
   try {
     await eth.request({
       method: 'wallet_switchEthereumChain',
@@ -80,10 +70,10 @@ export async function ensureChain(): Promise<void> {
         params: [
           {
             chainId: hex,
-            chainName: botchain.name,
-            nativeCurrency: botchain.nativeCurrency,
-            rpcUrls: botchain.rpcUrls.default.http,
-            blockExplorerUrls: [botchain.blockExplorers.default.url],
+            chainName: baseSepolia.name,
+            nativeCurrency: baseSepolia.nativeCurrency,
+            rpcUrls: baseSepolia.rpcUrls.default.http,
+            blockExplorerUrls: [baseSepolia.blockExplorers.default.url],
           },
         ],
       });

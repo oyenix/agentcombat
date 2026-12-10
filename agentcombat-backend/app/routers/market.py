@@ -8,7 +8,7 @@ Flow:
 - POST /market/equip                  -> equip a skin/power on an agent you own
 - POST /market/apply-boost            -> consume a boost item -> on-chain stats
 
-BOT purchases happen on the Shop contract; the listener grants them into
+ETH purchases happen on the Shop contract; the listener grants them into
 the same inventory. All owner checks are wallet-signature-authenticated
 (same EIP-191 pattern as league fixtures: sign "agent-arena:market:{action}").
 """
@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_db
-from ..chain.wbot_price import get_wbot_price
+from ..chain.eth_price import get_eth_price
 from ..market.catalog import (
     ACHIEVEMENT_BY_ID,
     ACHIEVEMENTS,
@@ -114,13 +114,13 @@ async def claim(body: ClaimBody, db: AsyncSession = Depends(get_db)):
 
 @router.get("/catalog")
 async def catalog():
-    """Items with all three price views: points, USD, and BOT wei.
-    1000 points == 1 USD; BOT price = USD / live WBOT price (from the
-    BDEX pair; env BOT_USD_PRICE is only the offline fallback)."""
-    bot_usd = await get_wbot_price()
+    """Items with all three price views: points, USD, and ETH wei.
+    1000 points == 1 USD; ETH price = USD / live ETH price (from the
+    ETH price feed)."""
+    bot_usd = await get_eth_price()
     return {
         "points_per_usd": POINTS_PER_USD,
-        "bot_usd_price": bot_usd,
+        "eth_usd_price": bot_usd,
         "items": [
             {
                 "id": i.id,

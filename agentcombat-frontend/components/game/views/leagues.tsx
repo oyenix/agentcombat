@@ -119,7 +119,7 @@ export function LeaguesView() {
         <Card className="border-border bg-card/60">
           <CardHeader><CardTitle className="font-display text-lg flex items-center gap-2"><Plus className="h-4 w-4 text-primary" /> Create a room</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Entry fee (BOT)</label>
+            <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Entry fee (ETH)</label>
               <Input value={fee} onChange={(e) => setFee(e.target.value)} className="bg-background/60" /></div>
             <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Max players</label>
               <Input value={maxPlayers} onChange={(e) => setMaxPlayers(e.target.value)} className="bg-background/60" /></div>
@@ -145,7 +145,7 @@ export function LeaguesView() {
               <Input value={joinId} onChange={(e) => setJoinId(e.target.value)} placeholder="1" className="bg-background/60" /></div>
             <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Code (if private)</label>
               <Input value={joinCode} onChange={(e) => setJoinCode(e.target.value)} className="bg-background/60" /></div>
-            <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Entry fee (BOT)</label>
+            <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Entry fee (ETH)</label>
               <Input value={joinFee} onChange={(e) => setJoinFee(e.target.value)} className="bg-background/60" /></div>
             <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Your agent</label>
               <Select value={joinAgent} onValueChange={setJoinAgent}>

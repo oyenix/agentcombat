@@ -6,7 +6,7 @@
  * 2. Add a line here: my_hero: { src: '/avatars/my_hero.png', name: 'My Hero' }
  * 3. (optional) Make it earnable/buyable: add a matching skin ItemDef with the
  *    same id in backend/app/market/catalog.py, and/or price it on the Shop
- *    contract for BOT purchases. Without a catalog entry it's a free default.
+ *    contract for ETH purchases. Without a catalog entry it's a free default.
  */
 
 export interface AvatarDef {

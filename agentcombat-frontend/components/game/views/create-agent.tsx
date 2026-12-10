@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useWallet } from '@/lib/wallet';
 import { api } from '@/lib/api';
+import { starknetActions } from '@/lib/starknet-actions';
 import { writeContract, eventArgs } from '@/lib/tx';
 import { ADDRESSES, AGENT_NFT_ABI } from '@/lib/contracts';
 import { PERSONALITY_NAMES, type PersonalityId } from '@/lib/types';
@@ -29,9 +30,23 @@ export function CreateAgentView() {
   const [minting, setMinting] = useState(false);
 
   async function mint() {
-    if (!connected) return connect();
+    const onStarknet = localStorage.getItem('network') === 'starknet';
+    if (!onStarknet && !connected) return connect();
     if (!name.trim() || name.length > 32) {
       toast.error('Name must be 1–32 characters');
+      return;
+    }
+    if (onStarknet) {
+      setMinting(true);
+      try {
+        const p = (['Aggressive', 'Defensive', 'Tactical'] as const)[personality];
+        const hash = await starknetActions.mintAgent(name.trim(), p);
+        toast.success(`Mint sent on Starknet: ${hash.slice(0, 10)}…`);
+      } catch (e: any) {
+        toast.error(e?.message ?? 'Mint failed');
+      } finally {
+        setMinting(false);
+      }
       return;
     }
     setMinting(true);
@@ -107,7 +122,7 @@ export function CreateAgentView() {
             </div>
           </div>
 
-          {/* h-auto + whitespace-normal: "MINTING ON BOT CHAIN…" at
+          {/* h-auto + whitespace-normal: "MINTING…" at
               tracking-wider is wider than a 360px phone, and Button is
               whitespace-nowrap by default, so it overflowed instead of
               wrapping. */}
@@ -115,7 +130,7 @@ export function CreateAgentView() {
             className="h-auto w-full whitespace-normal py-3 text-center font-display text-sm leading-tight tracking-wider sm:text-base"
             size="lg">
             {minting ? (
-              <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> MINTING ON BOT CHAIN…</>
+              <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> MINTING…</>
             ) : connected ? (
               <><Sparkles className="mr-2 h-4 w-4" /> MINT AGENT</>
             ) : (
@@ -123,7 +138,7 @@ export function CreateAgentView() {
             )}
           </Button>
           <p className="text-center text-xs text-muted-foreground">
-            Max 5 agents per wallet · gas paid in BOT
+            Max 5 agents per wallet · gas paid on the selected network
           </p>
         </CardContent>
       </Card>

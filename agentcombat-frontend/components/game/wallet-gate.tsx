@@ -81,7 +81,7 @@ export function SignInSheet({ open, onClose }: { open: boolean; onClose: () => v
           Use my own wallet
         </Button>
         <p className="mt-2 text-center text-[10px] text-muted-foreground">
-          MetaMask or any injected wallet on Botchain
+          MetaMask or any injected wallet on Base Sepolia
         </p>
       </div>
     </div>

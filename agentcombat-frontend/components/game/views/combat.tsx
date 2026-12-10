@@ -1,5 +1,6 @@
 'use client';
 
+import { starknetActions, soloGameId } from '@/lib/starknet-actions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import {
@@ -76,7 +77,7 @@ function StakeKeypad({ value, onChange, onClose }: { value: string; onChange: (v
     <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} className="w-72 rounded-2xl border border-border bg-card p-4">
         <div className="mb-3 flex items-center justify-between">
-          <span className="font-display text-xs tracking-widest text-muted-foreground">STAKE (BOT)</span>
+          <span className="font-display text-xs tracking-widest text-muted-foreground">STAKE (ETH)</span>
           <button onClick={onClose} className="text-muted-foreground"><X className="h-4 w-4" /></button>
         </div>
         <div className="mb-3 rounded-lg border border-border bg-input px-3 py-2 text-right font-display text-2xl tabular-nums">
@@ -143,7 +144,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
   const [difficulty, setDifficulty] = useState(55);
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
   const [agentId, setAgentId] = useState<number | null>(null);
-  const [stake, setStake] = useState('');           // BOT; '' = free play
+  const [stake, setStake] = useState('');           // ETH; '' = free play
   const [showKeypad, setShowKeypad] = useState(false);
   const [escrowBotId, setEscrowBotId] = useState<number>(0);
   const [staking, setStaking] = useState(false);
@@ -249,7 +250,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
         if (!live) return;
         if (rows.length === 0) {   // no longer awaiting => it went through
           setSettleState('paid');
-          toast.success('Payout confirmed on-chain — BOT is in your wallet');
+          toast.success('Payout confirmed on-chain — ETH is in your wallet');
           clearInterval(id);
         }
       } catch { /* keep trying */ }
@@ -496,7 +497,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
     return () => clearInterval(id);
   }, [phase, result?.winner]);
 
-  /** Stake BOT on this fight via SoloArena, then fight for it live. */
+  /** Stake ETH on this fight via SoloArena, then fight for it live. */
   const fightStaked = useCallback(async () => {
     if (!address || agentId === null) return;
     let value: bigint;
@@ -504,6 +505,17 @@ export function CombatView({ tutorial = false, pvp = false }: {
     if (value <= BigInt(0)) return toast.error('Stake must be above 0');
     setStaking(true);
     try {
+      if (localStorage.getItem('network') === 'starknet') {
+        const hash = await starknetActions.playSolo(BigInt(agentId), BigInt(escrowBotId), value);
+        const id = await soloGameId(hash);
+        for (let i = 0; i < 30; i++) {
+          try { await api.soloGame(id); break; }
+          catch { await new Promise((r) => setTimeout(r, 1000)); }
+        }
+        toast.success(`${stake} STRK staked`);
+        connect(id);
+        return;
+      }
       const receipt = await writeContract({
         address: ADDRESSES.soloArena,
         abi: SOLO_ARENA_ABI as any,
@@ -520,7 +532,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
         try { await api.soloGame(gameId); break; }
         catch { await new Promise((r) => setTimeout(r, 1000)); }
       }
-      toast.success(`${stake} BOT staked — win this fight to take 1.8×`);
+      toast.success(`${stake} ETH staked — win this fight to take 1.8×`);
       connect(gameId);
     } catch (e: any) {
       toast.error(e?.shortMessage ?? e?.message ?? 'Staking failed');
@@ -529,7 +541,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
 
   const startFight = () => {
     const wantsStake = stake.trim() !== '' && Number(stake) > 0;
-    if (wantsStake && payout && !payout.ok) {
+    if (wantsStake && localStorage.getItem('network') !== 'starknet' && payout && !payout.ok) {
       return toast.error(
         payout.problems[0] ?? 'Staking is offline right now — you can still play for free',
       );
@@ -537,9 +549,9 @@ export function CombatView({ tutorial = false, pvp = false }: {
     if (wantsStake) {
       // reject a stake the house provably can't cover, rather than
       // letting play() revert StakeTooLarge after a wallet prompt
-      const max = payout ? Number(formatEther(BigInt(payout.max_stake_wei))) : Infinity;
+      const max = payout && localStorage.getItem('network') !== 'starknet' ? Number(formatEther(BigInt(payout.max_stake_wei))) : Infinity;
       if (Number(stake) > max) {
-        return toast.error(`Max stake right now is ${max.toFixed(2)} BOT (prize pool limit)`);
+        return toast.error(`Max stake right now is ${max.toFixed(2)} ETH (prize pool limit)`);
       }
       return fightStaked();
     }
@@ -1036,7 +1048,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
                             className="w-20 rounded-lg border border-border bg-input px-2 py-1 text-right tabular-nums outline-none focus:border-warning"
                           />
                           <span className="text-muted-foreground">
-                            BOT · pays <span className="text-warning">1.8×</span>
+                            ETH · pays <span className="text-warning">1.8×</span>
                           </span>
                         </div>
                       )}
@@ -1060,7 +1072,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
                       className="animate-pulse-glow font-display tracking-widest">
                       {staking
                         ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" /> STAKING…</>
-                        : <><Swords className="mr-2 h-5 w-5" /> {stake.trim() !== '' && Number(stake) > 0 ? `FIGHT · ${stake} BOT` : 'FIGHT'}</>}
+                        : <><Swords className="mr-2 h-5 w-5" /> {stake.trim() !== '' && Number(stake) > 0 ? `FIGHT · ${stake} ETH` : 'FIGHT'}</>}
                     </Button>
                     <Button variant="outline" size={shortStage ? 'default' : 'lg'}
                       onClick={() => setShowSettings(true)} className="font-display">
@@ -1173,19 +1185,19 @@ export function CombatView({ tutorial = false, pvp = false }: {
                   : stuck ? 'border-warning/50 bg-warning/10 text-warning'
                     : 'border-destructive/50 bg-destructive/10 text-destructive')}>
                 <div className="font-display font-bold">
-                  {paid && `+${amount} BOT paid out (1.8× stake)`}
+                  {paid && `+${amount} ETH paid out (1.8× stake)`}
                   {stuck && (
                     <span className="flex items-center justify-center gap-2">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Payout of {amount} BOT is still confirming
+                      Payout of {amount} ETH is still confirming
                     </span>
                   )}
-                  {!st.won && `Stake lost (${staked} BOT)`}
+                  {!st.won && `Stake lost (${staked} ETH)`}
                 </div>
                 {stuck && (
                   <p className="mt-1.5 font-body text-xs font-normal text-muted-foreground">
                     You won — the payout transaction hasn&apos;t landed yet and is being
-                    retried automatically. Your {staked} BOT stake is still safely in
+                    retried automatically. Your {staked} ETH stake is still safely in
                     escrow; if this never completes you can reclaim it from the setup
                     screen after 1 hour.
                   </p>

@@ -10,7 +10,10 @@ import type {
   TournamentInfo,
 } from './types';
 
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
+const onStarknet = typeof window !== 'undefined' && localStorage.getItem('network') === 'starknet';
+const API = (onStarknet
+  ? process.env.NEXT_PUBLIC_STARKNET_API_URL
+  : process.env.NEXT_PUBLIC_API_URL) ?? 'http://localhost:8000';
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${API}${path}`, { cache: 'no-store' });
@@ -45,7 +48,7 @@ export const api = {
   marketCatalog: () =>
     get<{
       points_per_usd: number;
-      bot_usd_price: number;
+      eth_usd_price: number;
       items: {
         id: string; kind: 'skin' | 'boost' | 'power'; name: string; desc: string;
         point_price: number; usd_price: number; bot_price_wei: string;
@@ -111,7 +114,7 @@ export const api = {
   tournament: (id: number) => get<TournamentInfo>(`/tournaments/${id}`),
 };
 
-/** Poll a battle until the listener resolves it (a few seconds on BOT Chain). */
+/** Poll a battle until the listener resolves it (a few seconds on Base Sepolia). */
 export async function waitForBattle(
   battleId: number,
   timeoutMs = 30_000,

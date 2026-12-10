@@ -6,3 +6,4 @@ aiosqlite>=0.20
 web3>=7.6
 eth-account>=0.13
 pydantic-settings>=2.6
+starknet-py

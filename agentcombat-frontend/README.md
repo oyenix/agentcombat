@@ -1,7 +1,7 @@
 # Agent Arena — Frontend
 
 Next.js 13 (app router) + shadcn/Tailwind, integrated with the Agent Arena
-contracts on BOT Chain and the FastAPI backend.
+contracts on Base Sepolia and the FastAPI backend.
 
 ## Setup
 
@@ -12,13 +12,13 @@ npm run dev
 ```
 
 Wallet: MetaMask or any injected wallet — the app auto-adds/switches to
-BOT Chain (chainId 677).
+Base Sepolia (chainId 84532).
 
 ## Pages
 
 - `/` landing · `/dashboard` roster · `/create` mint (3 personalities,
   stats roll on-chain)
-- `/arena` 1v1: quick-match (free, opt-in targets), challenge with a BOT
+- `/arena` 1v1: quick-match (free, opt-in targets), challenge with a ETH
   stake, accept challenges by ID, toggle quick-match availability
 - `/battle?id=N` verified replay — polls the backend until the listener
   resolves, then animates the round-by-round engine log
@@ -39,4 +39,4 @@ BOT Chain (chainId 677).
 - Reads come from the FastAPI backend (agents cache, battles, standings,
   bots, matchmaking) — see `lib/api.ts`.
 - `lib/contracts.ts` holds addresses + minimal ABIs; `lib/chain.ts`
-  defines BOT Chain and lazy viem clients.
+  defines Base Sepolia and lazy viem clients.

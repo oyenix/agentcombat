@@ -36,7 +36,7 @@ export function BattleView() {
         </div>
         {battle?.tx_hash && (
           <a
-            href={`https://scan.botchain.ai/tx/${battle.tx_hash.startsWith('0x') ? battle.tx_hash : `0x${battle.tx_hash}`}`}
+            href={`https://sepolia.basescan.org/tx/${battle.tx_hash.startsWith('0x') ? battle.tx_hash : `0x${battle.tx_hash}`}`}
             target="_blank" rel="noreferrer"
             className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
           >
@@ -48,7 +48,7 @@ export function BattleView() {
       {!battle && !error && (
         <div className="flex flex-col items-center gap-3 py-20 text-muted-foreground">
           <Loader2 className="h-6 w-6 animate-spin text-primary" />
-          <p>Agents are fighting on BOT Chain… (resolves in seconds)</p>
+          <p>Agents are fighting on Base Sepolia… (resolves in seconds)</p>
         </div>
       )}
 

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatEther } from 'viem';
 import { toast } from 'sonner';
 import { useWallet, shortAddr } from '@/lib/wallet';
-import { getPublicClient, botchain } from '@/lib/chain';
+import { getPublicClient, baseSepolia } from '@/lib/chain';
 import { loadSession, walletApi } from '@/lib/embedded-wallet';
 import { PinGate, SignInSheet } from '@/components/game/wallet-gate';
 import { SendModal } from '@/components/game/send-modal';
@@ -15,21 +15,7 @@ import {
   Send, ShieldCheck, Unlock, Wallet as WalletIcon, KeyRound, Loader2, Download,
 } from 'lucide-react';
 
-const EXPLORER = botchain.blockExplorers?.default.url ?? '';
-
-// Which Starknet network the backend is configured for (STARKNET_NETWORK).
-const STARKNET_EXPLORER =
-  process.env.NEXT_PUBLIC_STARKNET_NETWORK === 'sepolia'
-    ? 'https://sepolia.starkscan.co'
-    : 'https://starkscan.co';
-
-type StarknetStatus = {
-  address: string | null;
-  network: string;
-  status: 'not_started' | 'pending' | 'funded' | 'deployed' | 'failed';
-  tx: string | null;
-  error: string | null;
-};
+const EXPLORER = baseSepolia.blockExplorers?.default.url ?? '';
 
 function Row({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
@@ -63,72 +49,13 @@ function CopyField({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** Starknet address + whether its account contract is deployed yet. */
-function StarknetField({
-  address, info, onRetry, retrying,
-}: {
-  address: string;
-  info: StarknetStatus | null;
-  onRetry: () => void;
-  retrying: boolean;
-}) {
-  const status = info?.status ?? 'not_started';
-  const inProgress = status === 'pending' || status === 'funded';
-
-  return (
-    <div className="space-y-1.5">
-      <CopyField label="STARKNET" value={address} />
-      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px]">
-        <span
-          className={cn(
-            'flex items-center gap-1.5',
-            status === 'deployed' && 'text-success',
-            status === 'failed' && 'text-warning',
-            (status === 'not_started' || inProgress) && 'text-muted-foreground',
-          )}
-        >
-          {inProgress && <Loader2 className="h-3 w-3 animate-spin" />}
-          {status === 'deployed' && 'Ready to use'}
-          {status === 'pending' && 'Setting up your Starknet account…'}
-          {status === 'funded' && 'Finishing setup…'}
-          {status === 'not_started' && 'Starknet account not set up yet'}
-          {status === 'failed' && 'Setup failed — you can retry'}
-        </span>
-        <span className="flex items-center gap-3">
-          {(status === 'failed' || status === 'not_started') && (
-            <button
-              onClick={onRetry}
-              disabled={retrying}
-              className="text-primary hover:underline disabled:opacity-50"
-            >
-              {retrying ? 'Starting…' : status === 'failed' ? 'Retry' : 'Set up now'}
-            </button>
-          )}
-          <a
-            href={`${STARKNET_EXPLORER}/contract/${address}`}
-            target="_blank"
-            rel="noreferrer"
-            className="text-primary hover:underline"
-          >
-            View on Starkscan ↗
-          </a>
-        </span>
-      </div>
-    </div>
-  );
-}
-
 export function WalletView() {
   const {
     address, connected, mode, unlocked, hasPin, session, disconnect, lock,
   } = useWallet();
 
   const [balance, setBalance] = useState<bigint | null>(null);
-  const [addresses, setAddresses] = useState<{
-    evm: string; solana: string | null; stellar: string | null; starknet: string | null;
-  } | null>(null);
-  const [stark, setStark] = useState<StarknetStatus | null>(null);
-  const [starkRetrying, setStarkRetrying] = useState(false);
+  const [addresses, setAddresses] = useState<{ evm: string; solana: string | null; stellar: string | null } | null>(null);
   const [showSignIn, setShowSignIn] = useState(false);
   const [showPin, setShowPin] = useState(false);
   const [showSend, setShowSend] = useState(false);
@@ -156,38 +83,6 @@ export function WalletView() {
     walletApi.securityQuestions(s.token).then(setSq).catch(() => {});
   }, [embedded, hasPin]);
 
-  const loadStarknet = useCallback(async () => {
-    const s = loadSession();
-    if (!s) return;
-    try {
-      setStark(await walletApi.starknetStatus(s.token));
-    } catch { /* backend may not have Starknet enabled */ }
-  }, []);
-
-  useEffect(() => {
-    if (embedded) loadStarknet();
-  }, [embedded, loadStarknet]);
-
-  // Setup runs in the background on the server — poll until it settles.
-  useEffect(() => {
-    if (stark?.status !== 'pending' && stark?.status !== 'funded') return;
-    const id = setInterval(loadStarknet, 5000);
-    return () => clearInterval(id);
-  }, [stark?.status, loadStarknet]);
-
-  const retryStarknet = async () => {
-    const s = loadSession();
-    if (!s) return;
-    setStarkRetrying(true);
-    try {
-      await walletApi.deployStarknet(s.token);
-      setStark((prev) => (prev ? { ...prev, status: 'pending', error: null } : prev));
-      setTimeout(loadStarknet, 2000);
-    } catch (e: any) {
-      toast.error(e?.message ?? 'Could not start Starknet setup');
-    } finally { setStarkRetrying(false); }
-  };
-
   /** Reveal the recovery phrase — the one thing that makes this non-custodial. */
   const revealSeed = async () => {
     const s = loadSession();
@@ -212,7 +107,7 @@ export function WalletView() {
           <h1 className="font-display text-2xl font-bold text-steel">YOUR WALLET</h1>
           <p className="text-sm text-muted-foreground">
             Sign in with Google and a wallet is created for you instantly — then fund it
-            with BOT to mint agents, stake on fights and buy avatars.
+            with ETH to mint agents, stake on fights and buy avatars.
           </p>
           <Button onClick={() => setShowSignIn(true)} size="lg" className="font-display tracking-widest">
             GET STARTED
@@ -253,10 +148,10 @@ export function WalletView() {
       <div className="rounded-2xl border border-primary/40 bg-vs-split p-5">
         <div className="font-display text-[10px] tracking-[0.3em] text-muted-foreground">BALANCE</div>
         <div className="mt-1 font-display text-4xl font-black text-steel">
-          {bal === null ? '—' : bal.toFixed(4)} <span className="text-lg text-primary">BOT</span>
+          {bal === null ? '—' : bal.toFixed(4)} <span className="text-lg text-primary">ETH</span>
         </div>
         <div className="mt-3">
-          <CopyField label="YOUR ADDRESS (BOTCHAIN)" value={address} />
+          <CopyField label="YOUR ADDRESS (BASE SEPOLIA)" value={address} />
         </div>
         {EXPLORER && (
           <a href={`${EXPLORER}/address/${address}`} target="_blank" rel="noreferrer"
@@ -272,8 +167,8 @@ export function WalletView() {
             <AlertTriangle className="h-4 w-4" /> FUND YOUR WALLET TO PLAY
           </div>
           <p className="mt-1.5 text-xs text-muted-foreground">
-            Your wallet is empty. Send BOT to the address above — from an exchange, or from
-            another wallet — on <b className="text-foreground">Botchain (chain {botchain.id})</b>.
+            Your wallet is empty. Send ETH to the address above — from an exchange, or from
+            another wallet — on <b className="text-foreground">Base Sepolia (chain {baseSepolia.id})</b>.
             You need a small amount for gas before you can mint an agent, and more if you
             want to stake on fights.
           </p>
@@ -319,29 +214,21 @@ export function WalletView() {
             <div className="mb-2 font-display text-sm font-bold tracking-wide">ACCOUNT</div>
             <Row label="Type" value="Embedded (social sign-in)" />
             <Row label="Signed in with" value={(session?.linked_socials ?? []).join(', ') || '—'} />
-            <Row label="Network" value={`${botchain.name} · ${botchain.id}`} />
+            <Row label="Network" value={`${baseSepolia.name} · ${baseSepolia.id}`} />
             <Row label="PIN" value={hasPin ? 'Set' : 'Not set'} />
             <Row label="Security questions" value={sq?.has_security_questions ? 'Set' : 'Not set'} />
           </div>
 
           {/* other chains this seed controls */}
-          {addresses && (addresses.solana || addresses.stellar || addresses.starknet) && (
+          {addresses && (addresses.solana || addresses.stellar) && (
             <div className="space-y-2 rounded-xl border border-border bg-card/40 p-4">
               <div className="font-display text-sm font-bold tracking-wide">OTHER ADDRESSES</div>
               <p className="text-xs text-muted-foreground">
-                The same recovery phrase controls these. Agent Arena only uses the Botchain
+                The same recovery phrase controls these. Agent Arena only uses the Base Sepolia
                 address above.
               </p>
               {addresses.solana && <CopyField label="SOLANA" value={addresses.solana} />}
               {addresses.stellar && <CopyField label="STELLAR" value={addresses.stellar} />}
-              {addresses.starknet && (
-                <StarknetField
-                  address={addresses.starknet}
-                  info={stark}
-                  onRetry={retryStarknet}
-                  retrying={starkRetrying}
-                />
-              )}
             </div>
           )}
 
@@ -352,7 +239,7 @@ export function WalletView() {
             </div>
             <p className="text-xs text-muted-foreground">
               Twelve words that <b className="text-foreground">are</b> your wallet. Anyone who
-              has them owns your agents and your BOT. Write them down offline and never paste
+              has them owns your agents and your ETH. Write them down offline and never paste
               them into anything.
             </p>
 

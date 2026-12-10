@@ -27,7 +27,7 @@ export function LandingView({ onEnter }: LandingViewProps) {
         <div className="relative">
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-4 py-1.5 text-xs font-medium text-primary">
             <Sparkles className="h-3.5 w-3.5" />
-            Live on BOT Chain
+            Live on Base Sepolia
           </div>
 
           {/* Logo */}
@@ -71,7 +71,7 @@ export function LandingView({ onEnter }: LandingViewProps) {
               )}
             </Button>
             <p className="mt-3 text-xs text-muted-foreground">
-              MetaMask or any injected wallet · auto-switches to BOT Chain (677)
+              MetaMask or any injected wallet · auto-switches to Base Sepolia (84532)
             </p>
           </div>
         </div>
@@ -101,7 +101,7 @@ export function LandingView({ onEnter }: LandingViewProps) {
           {
             icon: Trophy,
             title: 'Compete Onchain',
-            desc: 'Climb the leaderboard. Results recorded on BOT Chain for permanent reputation.',
+            desc: 'Climb the leaderboard. Results recorded on Base Sepolia for permanent reputation.',
             color: 'text-success',
           },
         ].map((f) => {

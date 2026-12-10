@@ -3,13 +3,13 @@
 import { useState } from 'react';
 import { createWalletClient, custom, http, isAddress, parseEther } from 'viem';
 import { useWallet } from '@/lib/wallet';
-import { botchain } from '@/lib/chain';
+import { baseSepolia } from '@/lib/chain';
 import { getSigningAccount } from '@/lib/embedded-wallet';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { Loader2, Lock, Send, Unlock, X } from 'lucide-react';
 
-const EXPLORER = botchain.blockExplorers?.default.url ?? '';
+const EXPLORER = baseSepolia.blockExplorers?.default.url ?? '';
 
 export function SendModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { address, mode, unlocked, hasPin, unlock, setPin } = useWallet();
@@ -62,14 +62,14 @@ export function SendModal({ open, onClose }: { open: boolean; onClose: () => voi
       if (mode === 'embedded') {
         const account = getSigningAccount();
         if (!account) throw new Error('Wallet still locked — try again');
-        const client = createWalletClient({ account, chain: botchain, transport: http() });
+        const client = createWalletClient({ account, chain: baseSepolia, transport: http() });
         hash = await client.sendTransaction({ to: to as `0x${string}`, value });
       } else {
         const eth = (window as any).ethereum;
         if (!eth) throw new Error('No injected wallet found');
         const client = createWalletClient({
           account: address as `0x${string}`,
-          chain: botchain,
+          chain: baseSepolia,
           transport: custom(eth),
         });
         hash = await client.sendTransaction({ to: to as `0x${string}`, value });
@@ -108,14 +108,14 @@ export function SendModal({ open, onClose }: { open: boolean; onClose: () => voi
         <div className="mb-1 flex items-center justify-between">
           <h2 className="flex items-center gap-2 font-display text-lg font-bold text-steel">
             <Send className="h-4 w-4 text-primary" />
-            SEND BOT
+            SEND ETH
           </h2>
           <button onClick={handleClose} className="text-muted-foreground">
             <X className="h-4 w-4" />
           </button>
         </div>
         <p className="mb-4 text-xs text-muted-foreground">
-          Transfer BOT from your wallet to any address on Botchain.
+          Transfer ETH from your wallet to any address on Base Sepolia.
         </p>
 
         {/* recipient */}
@@ -135,7 +135,7 @@ export function SendModal({ open, onClose }: { open: boolean; onClose: () => voi
 
         {/* amount */}
         <label className="mb-1.5 mt-3 block font-display text-[10px] tracking-widest text-muted-foreground">
-          AMOUNT (BOT)
+          AMOUNT (ETH)
         </label>
         <input
           value={amount}

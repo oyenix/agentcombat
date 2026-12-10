@@ -80,8 +80,8 @@ export function GuideView() {
         <h1 className="font-display text-2xl font-bold tracking-wide text-steel sm:text-3xl">HOW IT ALL WORKS</h1>
         <div className="split-line mt-2 w-40" />
         <p className="mt-3 max-w-2xl text-sm text-muted-foreground">
-          Agent Arena in full: mint an AI fighter as an NFT on Botchain, level it through
-          real-time combat, kit it out, and compete for BOT in solo stakes, duels, leagues
+          Agent Arena in full: mint an AI fighter as an NFT on Base Sepolia, level it through
+          real-time combat, kit it out, and compete for ETH in solo stakes, duels, leagues
           and tournaments. Everything below is how the game actually behaves — the exact
           numbers the engine and contracts use.
         </p>
@@ -126,7 +126,7 @@ export function GuideView() {
               <li>
                 <b className="text-foreground">2. Fund your wallet.</b> Open{' '}
                 <Link href="/wallet" className="text-primary hover:underline">Wallet</Link>, copy
-                your address, and send BOT to it on Botchain (chain id 968). You need a little
+                your address, and send ETH to it on Base Sepolia (chain id 84532). You need a little
                 for gas before minting, and more if you want to stake on fights.
               </li>
               <li><b className="text-foreground">3. Mint an agent</b> at <Link href="/create" className="text-primary hover:underline">Mint Agent</Link>. Minting itself is free — you only pay gas.</li>
@@ -144,7 +144,7 @@ export function GuideView() {
                 recovery phrase is available under{' '}
                 <Link href="/wallet" className="text-primary hover:underline">Wallet</Link> — enter
                 your PIN and you can read the twelve words, import them into MetaMask, and walk
-                away with your agents and BOT whenever you like.
+                away with your agents and ETH whenever you like.
               </p>
               <p className="pt-1">
                 Set your <b className="text-foreground">security questions</b> as soon as you sign
@@ -286,7 +286,7 @@ export function GuideView() {
             <Card>
               <p>
                 In <Link href="/combat" className="text-primary hover:underline">Combat</Link> you can
-                stake BOT on a fight against the house AI. Your stake is escrowed in the
+                stake ETH on a fight against the house AI. Your stake is escrowed in the
                 SoloArena contract before the fight starts.
               </p>
               <div className="pt-2">
@@ -309,8 +309,8 @@ export function GuideView() {
             <H id="avatars" icon={ShoppingBag}>Avatars, boosts &amp; powers</H>
             <p className="text-sm text-muted-foreground">
               The <Link href="/market" className="text-primary hover:underline">Market</Link> sells three
-              different things. Pay with achievement points or BOT —{' '}
-              <b className="text-foreground">1,000 points = $1</b> of BOT, same value either way.
+              different things. Pay with achievement points or ETH —{' '}
+              <b className="text-foreground">1,000 points = $1</b> of ETH, same value either way.
             </p>
 
             <div className="grid gap-4 sm:grid-cols-3">
@@ -384,7 +384,7 @@ export function GuideView() {
               These are the challenge / quick-match battles further down the Arena page. Both
               agents are resolved by the deterministic engine from a seed fixed on-chain, and
               the result is submitted with a hash of the full replay. You choose the matchup
-              and the wager; nobody taps a button. This is the one that supports BOT wagers,
+              and the wager; nobody taps a button. This is the one that supports ETH wagers,
               and the one to use against players who are offline.
             </Card>
 
@@ -401,7 +401,7 @@ export function GuideView() {
               </Card>
               <Card title="Challenge — optional wager">
                 <p>
-                  Post a challenge against a specific agent with a BOT stake. The other player
+                  Post a challenge against a specific agent with a ETH stake. The other player
                   must <b>accept</b> and match it. Winner takes the pot minus a 2.5% fee.
                 </p>
                 <p className="pt-1">

@@ -8,11 +8,11 @@ SERVER=$DEPLOYER                                                          # game
 BASE_URI="https://agentcombat.xyz/metadata/"                              # change to your metadata URL
 
 declare_contract() {
-  local name=$1 out hash
-  out=$(sncast declare $NET --contract-name "$name" 2>&1)
-  hash=$(echo "$out" | grep -i "class hash" | grep -oE '0x[0-9a-fA-F]+' | head -1)
-  if [ -z "$hash" ]; then
-    # already declared -> compute it locally
+  local name=$1 out hash=""
+  echo "  declaring $name..." >&2
+  if out=$(sncast --wait declare $NET --contract-name "$name" 2>&1); then
+    hash=$(echo "$out" | grep -i "class hash" | grep -oE '0x[0-9a-fA-F]+' | head -1)
+  elif echo "$out" | grep -qi "already declared"; then
     hash=$(sncast utils class-hash --contract-name "$name" 2>/dev/null | grep -oE '0x[0-9a-fA-F]+' | head -1)
   fi
   if [ -z "$hash" ]; then

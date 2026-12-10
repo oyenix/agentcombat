@@ -2,7 +2,7 @@
 
 Achievements are evaluated from data we already track (agents cache,
 battles, solo games, league fixtures). Each grants points once. Points are
-wallet-level currency, spendable in the market alongside BOT purchases.
+wallet-level currency, spendable in the market alongside ETH purchases.
 
 Item kinds:
 - skin:  cosmetic avatar (equipped per agent, off-chain)
@@ -390,8 +390,8 @@ def avatar_power_rating(item: ItemDef) -> int:
 
 # --------------------------------------------------------------- pricing
 # Exchange rule: 1000 points == 1 USD. Every item is therefore worth
-# point_price/1000 USD, payable either in points or in BOT at the current
-# BOT/USD price (settings.bot_usd_price). Minimum item price is 0.6 USD.
+# point_price/1000 USD, payable either in points or in ETH at the current
+# ETH/USD price (chain/eth_price.py). Minimum item price is 0.6 USD.
 
 POINTS_PER_USD = 1000
 MIN_ITEM_USD = 0.6
@@ -405,7 +405,7 @@ def usd_price(item: ItemDef) -> float:
 
 
 def bot_price_wei(item: ItemDef, bot_usd: float) -> int:
-    """Price in BOT wei for the same USD value the points represent."""
+    """Price in ETH wei for the same USD value the points represent."""
     if bot_usd <= 0:
         return 0
     return int(round(usd_price(item) / bot_usd * 10**18))

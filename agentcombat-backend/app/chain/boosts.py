@@ -35,7 +35,7 @@ def _send(token_id: int, boost: tuple[int, int, int, int]) -> str:
     if not (s.rpc_url and s.agent_nft_address and s.game_server_private_key):
         raise RuntimeError("Chain env not configured")
     w3 = Web3(Web3.HTTPProvider(s.rpc_url))
-    # BOT Chain's >32-byte extraData (PoA) breaks build_transaction()'s
+    # Base Sepolia's >32-byte extraData (PoA) breaks build_transaction()'s
     # automatic fee lookup (it reads the latest block) without this.
     w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
     nft = w3.eth.contract(

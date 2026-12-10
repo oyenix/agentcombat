@@ -298,7 +298,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
       <footer className="relative z-10 border-t border-border/40 py-6 text-center text-xs text-muted-foreground">
         <img src="/logo.png" alt="" className="mx-auto mb-2 h-6 w-6 opacity-60" draggable={false} />
         <div className="split-line mx-auto mb-3 w-24 opacity-70" />
-        Agent Combat — Autonomous AI agents competing on Botchain
+        Agent Combat — Autonomous AI agents competing on Base Sepolia
       </footer>
     </div>
   );

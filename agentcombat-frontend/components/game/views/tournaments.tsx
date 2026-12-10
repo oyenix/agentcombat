@@ -70,7 +70,7 @@ export function TournamentsView() {
         <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">ID</label>
             <Input value={enterId} onChange={(e) => setEnterId(e.target.value)} placeholder="1" className="bg-background/60" /></div>
-          <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Fee (BOT)</label>
+          <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Fee (ETH)</label>
             <Input value={enterFee} onChange={(e) => setEnterFee(e.target.value)} className="bg-background/60" /></div>
           <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Agent</label>
             <Select value={enterAgent} onValueChange={setEnterAgent}>

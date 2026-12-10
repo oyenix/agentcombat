@@ -1,4 +1,5 @@
 import asyncio
+import os
 import logging
 from contextlib import asynccontextmanager
 
@@ -7,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .chain.listener import run_listener
+from .chain.starknet_listener import run_starknet_listener
 from .config import get_settings
 from .database import init_db
 from .routers import (agents, battles, combat, leaderboard, leagues,
@@ -19,7 +21,9 @@ logging.basicConfig(level=logging.INFO)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    task = asyncio.create_task(run_listener())
+    task = asyncio.create_task(
+        run_starknet_listener() if os.getenv("NETWORK") == "starknet" else run_listener()
+    )
     yield
     task.cancel()
 

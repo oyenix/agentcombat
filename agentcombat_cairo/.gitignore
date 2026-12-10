@@ -1,0 +1,24 @@
+# Build output and caches
+target/
+.snfoundry_cache/
+.snfoundry_versions/
+coverage/
+profile/
+snfoundry_trace/
+
+# Secrets: keys, accounts, env files
+.env
+.env.*
+deployments.sepolia.env
+!.env.example
+*accounts*.json
+*keystore*
+*.key
+*.pem
+
+# Editor, OS and logs
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.log

@@ -1,4 +1,4 @@
--- Wipe all testnet game state before running on BOT Chain mainnet (677).
+-- Wipe all testnet game state before running on Base Sepolia (84532).
 --
 -- Why this is needed: nothing in models.py carries a chain identifier.
 -- `agents` is keyed by token_id alone and `player_progress` by wallet

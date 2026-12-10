@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useWallet } from '@/lib/wallet';
 import { api } from '@/lib/api';
 import { writeContract } from '@/lib/tx';
-import { usdToBotWei } from '@/lib/getWBotPrice';
+import { usdToWei } from '@/lib/ethPrice';
 import { AVATARS } from '@/lib/avatars';
 import type { Agent } from '@/lib/types';
 import { Button } from '@/components/ui/button';
@@ -91,9 +91,9 @@ export function MarketView() {
   const [botUsd, setBotUsd] = useState<number | null>(null);
 
 
-  /** BOT wei this item costs at the live rate (backend wei is the fallback). */
+  /** ETH wei this item costs at the live rate (backend wei is the fallback). */
   const itemBotWei = useCallback((item: Item): bigint => {
-    if (botUsd !== null) return usdToBotWei(item.point_price / 1000, botUsd);
+    if (botUsd !== null) return usdToWei(item.point_price / 1000, botUsd);
     return BigInt(item.bot_price_wei ?? '0');
   }, [botUsd]);
 
@@ -105,9 +105,9 @@ export function MarketView() {
     // exactly what made a manual page reload look mandatory.
     const cat = await fetch(`${API}/market/catalog`, { cache: 'no-store' }).then((r) => r.json());
     setCatalog(Array.isArray(cat) ? cat : cat.items);
-    // Backend is the single price source: live BDEX when configured,
-    // BOT_USD_PRICE fallback otherwise. 1,000 points = $1 of BOT.
-    if (!Array.isArray(cat) && cat.bot_usd_price > 0) setBotUsd(cat.bot_usd_price);
+    // Backend is the single price source: live ETH price,
+    // BOT_USD_PRICE fallback otherwise. 1,000 points = $1 of ETH.
+    if (!Array.isArray(cat) && cat.eth_usd_price > 0) setBotUsd(cat.eth_usd_price);
     if (!address) return [] as InvRow[];
     const i = await fetch(`${API}/market/inventory/${address}`, { cache: 'no-store' })
       .then((r) => r.json());
@@ -122,7 +122,7 @@ export function MarketView() {
   useEffect(() => { refresh().catch(() => {}); }, [refresh]);
 
   /**
-   * Poll until the on-chain grant shows up. A BOT purchase is only
+   * Poll until the on-chain grant shows up. A ETH purchase is only
    * credited once the chain listener sees the ItemPurchased event, which
    * depends on block time + its poll interval — a single fixed-delay
    * refetch loses that race often enough that the item silently never
@@ -185,7 +185,7 @@ export function MarketView() {
     setBusy(`buy-${item.id}`);
     try {
       // On-chain price wins when the Shop has one; otherwise pay
-      // point_price/1000 USD worth of BOT at the live DEX price.
+      // point_price/1000 USD worth of ETH at the live DEX price.
       let price = BigInt(0);
       try {
         price = await (await import('@/lib/chain')).getPublicClient().readContract({
@@ -193,7 +193,7 @@ export function MarketView() {
         }) as bigint;
       } catch { /* priceOf unavailable */ }
       if (price === BigInt(0)) price = itemBotWei(item);
-      if (price === BigInt(0)) throw new Error('No BOT price — redeem with points instead');
+      if (price === BigInt(0)) throw new Error('No ETH price — redeem with points instead');
       await writeContract({
         address: SHOP_ADDRESS, abi: SHOP_ABI as any, functionName: 'purchase',
         args: [item.id, BigInt(0)], value: price, account: address as Address,
@@ -290,12 +290,12 @@ export function MarketView() {
           <h1 className="font-display text-2xl font-bold tracking-wide text-steel sm:text-3xl">MARKET</h1>
           <div className="split-line mt-2 w-32" />
           <p className="mt-2 text-sm text-muted-foreground">
-            Pay with points or BOT — 1,000 pts = $1 of BOT, same value either way.
+            Pay with points or ETH — 1,000 pts = $1 of ETH, same value either way.
             Boosts write stats on-chain; skins and powers equip per agent.
           </p>
           {botUsd !== null && (
             <p className="mt-1 text-xs text-muted-foreground">
-              Live rate: 1 BOT ≈ ${botUsd.toFixed(2)} · 1,000 pts ≈ {(1 / botUsd).toFixed(4)} BOT
+              Live rate: 1 ETH ≈ ${botUsd.toFixed(2)} · 1,000 pts ≈ {(1 / botUsd).toFixed(4)} ETH
             </p>
           )}
         </div>
@@ -380,7 +380,7 @@ export function MarketView() {
                   <p className="mt-1 text-xs font-semibold">
                     <span className="text-warning">{item.point_price.toLocaleString()} pts</span>
                     <span className="mx-1 text-muted-foreground">·</span>
-                    <span className="text-primary">{fmtBot(itemBotWei(item))} BOT</span>
+                    <span className="text-primary">{fmtBot(itemBotWei(item))} ETH</span>
                     <span className="ml-1 text-muted-foreground">(${item.usd_price?.toFixed(2)})</span>
                   </p>
                 </div>
@@ -420,7 +420,7 @@ export function MarketView() {
 
               {/* Button has `whitespace-nowrap`, and a flex item defaults to
                   min-width:auto — so a long label ("Pick an agent first",
-                  "Apply on-chain", a 4-dp BOT price) refuses to shrink and
+                  "Apply on-chain", a 4-dp ETH price) refuses to shrink and
                   punches out of the card. min-w-0 lets them shrink and
                   truncate instead. */}
               <div className="mt-3 flex flex-wrap gap-2">
@@ -432,7 +432,7 @@ export function MarketView() {
                     <Button size="sm" variant="outline" disabled={!!busy} onClick={() => buyWithBot(item)} className="min-w-0 flex-1">
                       {busy === `buy-${item.id}`
                         ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        : <span className="truncate">{fmtBot(itemBotWei(item))} BOT</span>}
+                        : <span className="truncate">{fmtBot(itemBotWei(item))} ETH</span>}
                     </Button>
                   </>
                 )}

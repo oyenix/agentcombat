@@ -10,8 +10,9 @@ import {
   type ReactNode,
 } from 'react';
 import type { Address } from 'viem';
-import { botchain, ensureChain, getWalletClient } from './chain';
+import { baseSepolia, ensureChain, getWalletClient } from './chain';
 import { api } from './api';
+import { connectStarknet } from './starknet';
 import {
   clearSession, getSigningAccount, isUnlocked, loadSession, lock as lockKey,
   openAuthPopup, saveSession, socialLogin, unlockWithPin, walletApi,
@@ -70,6 +71,18 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     api.upsertUser(s.address).catch(() => {});
   }, []);
 
+  // Starknet selected: show that wallet's address (runs after session restore).
+  useEffect(() => {
+    if (localStorage.getItem('network') !== 'starknet') return;
+    connectStarknet()
+      .then((a) => {
+        setAddress(a as Address);
+        setMode('external');
+        api.upsertUser(a).catch(() => {});
+      })
+      .catch(() => {});
+  }, []);
+
   const refreshAccount = useCallback(async () => {
     const s = loadSession();
     if (!s) return;
@@ -122,7 +135,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const unlock = useCallback(async (pin: string) => {
     const s = loadSession();
     if (!s) throw new Error('Not signed in');
-    await unlockWithPin(s.token, pin, botchain.id);
+    await unlockWithPin(s.token, pin, baseSepolia.id);
     setUnlocked(true);
   }, []);
 

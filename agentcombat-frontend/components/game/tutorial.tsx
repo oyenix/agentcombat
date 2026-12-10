@@ -146,7 +146,7 @@ export function TutorialCoach({
         <div className="font-pixel pixel-text text-sm text-success">TRAINING COMPLETE</div>
         <p className="mt-2 text-xs text-muted-foreground">
           You know every control in the game. Ranked fights earn points, XP and — if
-          you stake — BOT.
+          you stake — ETH.
         </p>
         <button onClick={onFinish}
           className="mt-3 rounded-lg border border-success/60 bg-success/15 px-4 py-1.5 font-display text-xs font-bold tracking-widest text-success">

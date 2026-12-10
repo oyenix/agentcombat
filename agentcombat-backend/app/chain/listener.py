@@ -1,6 +1,6 @@
 """The game loop, v2.
 
-Watches BOT Chain for:
+Watches Base Sepolia for:
 - ChallengeAccepted / QuickMatchStarted -> resolve the battle:
   fetch on-chain stats (incl. evolution tier), load head-to-head memory,
   run the deterministic simulation from the on-chain seed, sign the result
@@ -9,7 +9,7 @@ Watches BOT Chain for:
 - TournamentStarted -> derive the bracket from the on-chain seed, simulate
   every match, submit the signed podium, persist the full bracket record.
 
-BOT Chain: 0.75s blocks, ~0.9s finality — battles resolve in seconds.
+Base Sepolia: 0.75s blocks, ~0.9s finality — battles resolve in seconds.
 """
 
 from __future__ import annotations
@@ -607,7 +607,7 @@ async def _verify_game_server(w3: Web3, arena, solo) -> None:
         )
     elif balance is not None:
         log.info(
-            "game-server %s funded with %s BOT ✔",
+            "game-server %s funded with %s ETH ✔",
             signer, Web3.from_wei(balance, "ether"),
         )
 
@@ -650,7 +650,7 @@ async def _verify_game_server(w3: Web3, arena, solo) -> None:
             reserved = solo.functions.reserved().call()
             free = bankroll - reserved
             log.info(
-                "SoloArena bankroll %s BOT, reserved %s BOT, max new stake %s BOT",
+                "SoloArena bankroll %s ETH, reserved %s ETH, max new stake %s ETH",
                 Web3.from_wei(bankroll, "ether"),
                 Web3.from_wei(reserved, "ether"),
                 Web3.from_wei(max(0, free) * 10 // 8, "ether"),

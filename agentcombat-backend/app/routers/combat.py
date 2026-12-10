@@ -23,6 +23,8 @@ wallet was attached, a `reward` object.
 
 from __future__ import annotations
 
+import os
+
 import logging
 import uuid
 
@@ -114,6 +116,11 @@ async def _settle_stake(room: Room) -> dict:
         await db.commit()
 
     def _submit() -> str:
+        if os.getenv("NETWORK") == "starknet":
+            from ..chain.starknet_solo import submit_result
+            raw = m_hash if isinstance(m_hash, bytes) else bytes.fromhex(m_hash.removeprefix("0x"))
+            return asyncio.run(submit_result(room.solo_game_id, won, int.from_bytes(raw, "big")))
+
         from ..chain.client import get_contracts, get_w3
         from ..chain.listener import _send_tx
 
