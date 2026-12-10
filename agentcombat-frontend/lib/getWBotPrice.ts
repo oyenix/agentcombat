@@ -11,7 +11,7 @@ const WBOT_ADDRESS: Address    = '0xD5452816194a3784dBa983426cCe7c122F4abd30';
 const BOTCHAIN_RPC =
   process.env.NEXT_PUBLIC_BOTCHAIN_RPC_URL ??
   process.env.NEXT_PUBLIC_RPC_URL ??
-  'https://rpc.botchain.ai';
+  'https://sepolia.base.org';
 
 // Confirm on scan.botchain.ai — "Common Tokens (Mainnet)"
 const STABLE_ADDRESS: Address = '0xaBabc7Ddc03e501d190C676BF3d92ef0e6e87a3C'; // USDT/USDC

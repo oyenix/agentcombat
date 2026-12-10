@@ -17,6 +17,20 @@ import {
 
 const EXPLORER = botchain.blockExplorers?.default.url ?? '';
 
+// Which Starknet network the backend is configured for (STARKNET_NETWORK).
+const STARKNET_EXPLORER =
+  process.env.NEXT_PUBLIC_STARKNET_NETWORK === 'sepolia'
+    ? 'https://sepolia.starkscan.co'
+    : 'https://starkscan.co';
+
+type StarknetStatus = {
+  address: string | null;
+  network: string;
+  status: 'not_started' | 'pending' | 'funded' | 'deployed' | 'failed';
+  tx: string | null;
+  error: string | null;
+};
+
 function Row({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
     <div className="flex items-baseline justify-between gap-3 border-b border-border/50 py-2 text-sm last:border-0">
@@ -49,13 +63,72 @@ function CopyField({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** Starknet address + whether its account contract is deployed yet. */
+function StarknetField({
+  address, info, onRetry, retrying,
+}: {
+  address: string;
+  info: StarknetStatus | null;
+  onRetry: () => void;
+  retrying: boolean;
+}) {
+  const status = info?.status ?? 'not_started';
+  const inProgress = status === 'pending' || status === 'funded';
+
+  return (
+    <div className="space-y-1.5">
+      <CopyField label="STARKNET" value={address} />
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px]">
+        <span
+          className={cn(
+            'flex items-center gap-1.5',
+            status === 'deployed' && 'text-success',
+            status === 'failed' && 'text-warning',
+            (status === 'not_started' || inProgress) && 'text-muted-foreground',
+          )}
+        >
+          {inProgress && <Loader2 className="h-3 w-3 animate-spin" />}
+          {status === 'deployed' && 'Ready to use'}
+          {status === 'pending' && 'Setting up your Starknet account…'}
+          {status === 'funded' && 'Finishing setup…'}
+          {status === 'not_started' && 'Starknet account not set up yet'}
+          {status === 'failed' && 'Setup failed — you can retry'}
+        </span>
+        <span className="flex items-center gap-3">
+          {(status === 'failed' || status === 'not_started') && (
+            <button
+              onClick={onRetry}
+              disabled={retrying}
+              className="text-primary hover:underline disabled:opacity-50"
+            >
+              {retrying ? 'Starting…' : status === 'failed' ? 'Retry' : 'Set up now'}
+            </button>
+          )}
+          <a
+            href={`${STARKNET_EXPLORER}/contract/${address}`}
+            target="_blank"
+            rel="noreferrer"
+            className="text-primary hover:underline"
+          >
+            View on Starkscan ↗
+          </a>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function WalletView() {
   const {
     address, connected, mode, unlocked, hasPin, session, disconnect, lock,
   } = useWallet();
 
   const [balance, setBalance] = useState<bigint | null>(null);
-  const [addresses, setAddresses] = useState<{ evm: string; solana: string | null; stellar: string | null } | null>(null);
+  const [addresses, setAddresses] = useState<{
+    evm: string; solana: string | null; stellar: string | null; starknet: string | null;
+  } | null>(null);
+  const [stark, setStark] = useState<StarknetStatus | null>(null);
+  const [starkRetrying, setStarkRetrying] = useState(false);
   const [showSignIn, setShowSignIn] = useState(false);
   const [showPin, setShowPin] = useState(false);
   const [showSend, setShowSend] = useState(false);
@@ -82,6 +155,38 @@ export function WalletView() {
     walletApi.addresses(s.token).then((a) => setAddresses(a)).catch(() => {});
     walletApi.securityQuestions(s.token).then(setSq).catch(() => {});
   }, [embedded, hasPin]);
+
+  const loadStarknet = useCallback(async () => {
+    const s = loadSession();
+    if (!s) return;
+    try {
+      setStark(await walletApi.starknetStatus(s.token));
+    } catch { /* backend may not have Starknet enabled */ }
+  }, []);
+
+  useEffect(() => {
+    if (embedded) loadStarknet();
+  }, [embedded, loadStarknet]);
+
+  // Setup runs in the background on the server — poll until it settles.
+  useEffect(() => {
+    if (stark?.status !== 'pending' && stark?.status !== 'funded') return;
+    const id = setInterval(loadStarknet, 5000);
+    return () => clearInterval(id);
+  }, [stark?.status, loadStarknet]);
+
+  const retryStarknet = async () => {
+    const s = loadSession();
+    if (!s) return;
+    setStarkRetrying(true);
+    try {
+      await walletApi.deployStarknet(s.token);
+      setStark((prev) => (prev ? { ...prev, status: 'pending', error: null } : prev));
+      setTimeout(loadStarknet, 2000);
+    } catch (e: any) {
+      toast.error(e?.message ?? 'Could not start Starknet setup');
+    } finally { setStarkRetrying(false); }
+  };
 
   /** Reveal the recovery phrase — the one thing that makes this non-custodial. */
   const revealSeed = async () => {
@@ -220,7 +325,7 @@ export function WalletView() {
           </div>
 
           {/* other chains this seed controls */}
-          {addresses && (addresses.solana || addresses.stellar) && (
+          {addresses && (addresses.solana || addresses.stellar || addresses.starknet) && (
             <div className="space-y-2 rounded-xl border border-border bg-card/40 p-4">
               <div className="font-display text-sm font-bold tracking-wide">OTHER ADDRESSES</div>
               <p className="text-xs text-muted-foreground">
@@ -229,6 +334,14 @@ export function WalletView() {
               </p>
               {addresses.solana && <CopyField label="SOLANA" value={addresses.solana} />}
               {addresses.stellar && <CopyField label="STELLAR" value={addresses.stellar} />}
+              {addresses.starknet && (
+                <StarknetField
+                  address={addresses.starknet}
+                  info={stark}
+                  onRetry={retryStarknet}
+                  retrying={starkRetrying}
+                />
+              )}
             </div>
           )}
 

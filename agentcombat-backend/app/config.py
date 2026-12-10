@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./agent_arena.db"
 
     # BOT Chain
-    rpc_url: str = "https://rpc.botchain.ai"
+    rpc_url: str = "https://sepolia.base.org"
     chain_id: int = 677
     agent_nft_address: str = ""
     battle_arena_address: str = ""
@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     # the price feed can be moved without touching the game RPC. Override
     # any of these via env: PRICE_RPC_URL / BDEX_FACTORY_ADDRESS /
     # WBOT_ADDRESS / STABLE_ADDRESS / STABLE_DECIMALS.
-    price_rpc_url: str = "https://rpc.botchain.ai"
+    price_rpc_url: str = "https://sepolia.base.org"
     bdex_factory_address: str = "0x117115f3B72C8d1989178089A67D0C26f8EE0AA3"
     wbot_address: str = "0xD5452816194a3784dBa983426cCe7c122F4abd30"
     stable_address: str = "0xaBabc7Ddc03e501d190C676BF3d92ef0e6e87a3C"
