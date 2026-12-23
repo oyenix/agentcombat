@@ -6,9 +6,11 @@ Design (async play):
 - A player can come online any time inside the league window and play
   their own fixtures; the opponent does NOT need to be online (agents are
   autonomous). The opponent plays the reverse fixture whenever they log in.
-- Fixture outcomes are deterministic from the on-chain league seed:
-  seed_fixture = sha256(league_seed, initiator, opponent). Playing a
-  fixture reveals and records it; not playing by the end time = forfeit.
+- A fixture is a real fight between the two trained agents (league_play.py).
+  Its luck comes from the on-chain league seed: seed_fixture =
+  sha256(league_seed, initiator, opponent), and its log replays exactly.
+  Not playing by the end time = forfeit, unless the owner let the agent
+  play for them.
 - Points (accrue to the INITIATOR of each fixture):
     win 3 · loss 1 (you showed up) · forfeit 0
   Comparing both players' totals across all their fixtures decides the
@@ -25,9 +27,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-
-from .agent_engine import FighterState
-from .simulator import simulate
 
 
 def fixture_seed(league_seed: int, initiator: int, opponent: int) -> int:
@@ -50,23 +49,6 @@ def generate_fixtures(entrant_ids: list[int]) -> list[dict]:
             )
             idx += 1
     return fixtures
-
-
-def play_fixture(
-    league_seed: int,
-    initiator: FighterState,
-    opponent: FighterState,
-) -> dict:
-    """Simulate one fixture deterministically. Returns the battle log."""
-    seed = fixture_seed(league_seed, initiator.token_id, opponent.token_id)
-    return simulate(initiator, opponent, seed)
-
-
-def hp_diff(log: dict, initiator_id: int) -> float:
-    a, b = log["agent_a"], log["agent_b"]
-    a_pct = a["final_hp"] / a["max_hp"]
-    b_pct = b["final_hp"] / b["max_hp"]
-    return a_pct - b_pct if a["token_id"] == initiator_id else b_pct - a_pct
 
 
 def compute_standings(

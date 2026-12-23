@@ -124,7 +124,8 @@ export function NavShell({ children }: { children: React.ReactNode }) {
   }, [isGameScreen, pathname]);
 
   if (isGameScreen) {
-    return <>{children}</>;
+    // the lobby can ask for a signature, so it needs the PIN too
+    return <>{children}<PinGate open={showPin} onClose={() => setShowPin(false)} /></>;
   }
 
   const page = gated

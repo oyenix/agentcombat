@@ -5,9 +5,9 @@
 Players mint AI-powered fighter NFTs called Agents, then battle in real
 time — landscape mobile, two thumbs, ATTACK and DEFEND — with wins,
 losses, XP, evolution, and prize money all settled on-chain. When you're
-not around, your Agent fights for itself: its on-chain personality drives
-an autonomous AI that defends your league fixtures, staffs the practice
-arena, and takes over if you disconnect mid-match.
+not around, your Agent fights for you: a small neural network, trained on the
+fights you play, copies how you attack, defend and use your super. It takes
+challenges, plays your league matches and steps in if you disconnect.
 
 Live gameplay is server-authoritative (clients only send taps, so
 modified clients and autoclickers gain nothing), every battle log is
@@ -170,7 +170,10 @@ agentcombat/
 ├── agentcombat_cairo/       Starknet: the same contracts in Cairo
 ├── agentcombat-backend/
 │   ├── app/
-│   │   ├── combat/          realtime engine, bot AI, WebSocket rooms
+│   │   ├── combat/          realtime engine, bot AI, learned agents
+│   │   │                    (mind.py), WebSocket rooms
+│   │   ├── learning.py      stores fights, trains each agent
+│   │   ├── league_play.py   league matches between agents, exact replays
 │   │   ├── engine/          deterministic simulator, personalities,
 │   │   │                    league fixtures, tournaments, memory
 │   │   ├── chain/           Base + Starknet clients, listeners, signatures
@@ -182,6 +185,25 @@ agentcombat/
 ├── render.yaml              one-click Render setup for the wallet service
 └── agentcombat-frontend/    Next.js app (all pages + combat renderer)
 ```
+
+---
+
+## How agents learn
+
+- Every tick of a fight, the server notes what the player could see and what
+  they did, "nothing" included. `mind.py` fits a network to the agent's last
+  40 fights (behaviour cloning, numpy, about half a second) after each one.
+- Under 5 fights the agent shares the fight with the house rules for its
+  personality. In `measure_mind.py`, with simulated players, agents were
+  recognisably their own player's 62% of the time after 5 fights, 75% after
+  10 and over 90% after 20. Expect less from real, less regular people.
+- A fight teaches only if the player proved they own the wallet (one signature
+  per device), because league prizes ride on what an agent learned.
+- Trained agents never play staked solo fights: one left running could drain
+  the prize pool.
+- A league match's log holds the seed, both fighters and every input, so the
+  engine plays it back exactly. Changing the fight rules ends that for older
+  matches, and the site says so.
 
 ---
 
@@ -341,6 +363,8 @@ cd agentcombat-backend
 python tests/test_networks.py # signatures, listeners, purchases on both networks
 python tests/test_engine.py   # deterministic sim: balance, determinism, tiers
 python tests/test_combat.py   # realtime: anti-mash, rate caps, parries
+python tests/test_minds.py    # agents that learn: training, modes, leagues, replays
+python tests/measure_mind.py  # how many fights until an agent resembles its player
 
 cd ../agentcombat-wallet      # needs an empty local Postgres
 TEST_DATABASE_URL=postgresql://postgres@localhost:5433/postgres python tests/test_wallet.py

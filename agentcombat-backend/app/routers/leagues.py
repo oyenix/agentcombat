@@ -15,12 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..chain.auth import verify_signature
 from ..database import get_db
-from ..engine.agent_engine import FighterState, Personality
-from ..engine.league import compute_standings, fixture_seed
-from ..engine.memory import head_to_head
-from ..engine.simulator import simulate
+from ..engine.league import compute_standings
+from ..league_play import play_fixture
 from ..models import AgentCache, Fixture, LeagueRecord
-from .combat import NEEDS_FIGHTER, owned_fighters
+from .combat import NEEDS_FIGHTER, corner, owned_fighters
 
 router = APIRouter(prefix="/leagues", tags=["leagues"])
 
@@ -28,19 +26,6 @@ router = APIRouter(prefix="/leagues", tags=["leagues"])
 class PlayFixtureBody(BaseModel):
     wallet: str
     signature: str  # over "agent-arena:play:{league_id}:{idx}"
-
-
-def _to_fighter(a: AgentCache) -> FighterState:
-    return FighterState(
-        token_id=a.token_id,
-        name=a.name,
-        personality=Personality(a.personality),
-        attack=a.attack,
-        defense=a.defense,
-        speed=a.speed,
-        intelligence=a.intelligence,
-        level=a.level,
-    )
 
 
 async def _fixtures_of(db: AsyncSession, league_id: int) -> list[Fixture]:
@@ -60,6 +45,7 @@ def _fixture_dicts(fixtures: list[Fixture]) -> list[dict]:
             "status": f.status,
             "winner": f.winner,
             "hp_diff": f.hp_diff,
+            "watchable": (f.log or {}).get("mode") == "agents",
         }
         for f in fixtures
     ]
@@ -164,27 +150,12 @@ async def play_fixture_endpoint(
     if not await owned_fighters(body.wallet):
         raise HTTPException(403, NEEDS_FIGHTER)
 
-    # ---- deterministic battle from the on-chain league seed ----
-    fa = _to_fighter(initiator_agent)
-    fb = _to_fighter(opponent_agent)
-    mem = await head_to_head(db, fa.token_id, fb.token_id)
-    fa.memory_vs_opponent = mem
-    fb.memory_vs_opponent = (mem[1], mem[0])
+    # ---- both agents fight from what they learned; see league_play.py ----
+    battle_log = await play_fixture(league_id, idx, corner)
+    if battle_log is None:
+        raise HTTPException(409, "This match has just been played")
 
-    seed = fixture_seed(int(r.seed), fa.token_id, fb.token_id)
-    battle_log = simulate(fa, fb, seed)
-
-    fixture.status = "played"
-    fixture.winner = battle_log["winner"]
-    a, b = battle_log["agent_a"], battle_log["agent_b"]
-    a_pct, b_pct = a["final_hp"] / a["max_hp"], b["final_hp"] / b["max_hp"]
-    fixture.hp_diff = (
-        a_pct - b_pct if a["token_id"] == fa.token_id else b_pct - a_pct
-    )
-    fixture.log = battle_log
-    fixture.played_at = datetime.now(timezone.utc)
-    await db.commit()
-
+    db.expire(fixture)  # it was stored in another session
     fixtures = await _fixtures_of(db, league_id)
     return {
         "fixture": idx,

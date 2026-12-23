@@ -79,7 +79,8 @@ export type ServerMsg =
   | { kind: 'error'; message: string }
   // --- live PvP ---
   | { kind: 'queued'; private: boolean; code: string | null; waiting: number }
-  | { kind: 'matched'; you: 0 | 1; opponent: OpponentInfo }
+  // name and skin: whose side you're watching, in a league replay
+  | { kind: 'matched'; you: 0 | 1; opponent: OpponentInfo; name?: string; skin?: string }
   | { kind: 'no_match'; message: string }
   | { kind: 'opponent_left'; message: string }
   | StateMsg
@@ -90,6 +91,8 @@ export type ServerMsg =
       log: any;
       reward?: RewardInfo;
       stake?: StakeInfo;
+      /** your agent learned from this fight; null = too little happened to learn from */
+      lesson?: { fights: number; full_at: number } | null;
     };
 
 function wsBase(): string {
@@ -104,6 +107,11 @@ function qs(params: Record<string, string | number>): string {
 
 export function combatWsUrl(params: Record<string, string | number>): string {
   return `${wsBase()}/ws/combat/practice?${qs(params)}`;
+}
+
+/** A league match again, as the agents fought it. */
+export function replayWsUrl(league: number, match: number): string {
+  return `${wsBase()}/ws/combat/replay?${qs({ league, match })}`;
 }
 
 /** Live player-vs-player. Pass `room` for a private match with a friend. */

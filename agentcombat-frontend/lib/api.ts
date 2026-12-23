@@ -6,6 +6,8 @@ import type {
   Bot,
   LeagueInfo,
   MatchmakingEntry,
+  MindInfo,
+  Rival,
   SoloGame,
   StandingsRow,
   TournamentInfo,
@@ -58,6 +60,10 @@ export const api = {
       }[];
     }>('/market/catalog'),
   agent: (id: number) => get<Agent>(`/agents/${id}`),
+  mind: (id: number) => get<MindInfo>(`/agents/${id}/mind`),
+  rivals: (wallet: string) => get<Rival[]>(`/agents/rivals?wallet=${wallet.toLowerCase()}`),
+  setLeaguePlay: (id: number, wallet: string, on: boolean, at: number, signature: string) =>
+    post<MindInfo>(`/agents/${id}/mind/league`, { wallet, on, at, signature }),
   preview: (id: number, opponentId: number, seed: number) =>
     get<BattleLog>(`/agents/${id}/preview?opponent_id=${opponentId}&seed=${seed}`),
 

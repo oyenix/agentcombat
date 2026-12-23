@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import (JSON, DateTime, Float, ForeignKey, Integer,
+from sqlalchemy import (JSON, DateTime, Float, ForeignKey, Integer, LargeBinary,
                         String, func)
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -217,3 +217,39 @@ class CombatMatchRecord(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
+
+
+class AgentLesson(Base):
+    """One fight an owner played, as training data for their agent."""
+
+    __tablename__ = "agent_lessons"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    agent_id: Mapped[int] = mapped_column(Integer, index=True)
+    version: Mapped[int] = mapped_column(Integer)          # combat/mind.py VERSION
+    samples: Mapped[bytes] = mapped_column(LargeBinary)
+    style: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class AgentMind(Base):
+    """What an agent has learned from its owner (see app/learning.py)."""
+
+    __tablename__ = "agent_minds"
+
+    agent_id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, default=0)
+    fights: Mapped[int] = mapped_column(Integer, default=0)   # lessons ever taken
+    weights: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    learned: Mapped[int] = mapped_column(Integer, default=0)  # lessons in `weights`
+    style: Mapped[dict] = mapped_column(JSON, default=dict)
+    # the owner lets it play league matches they haven't played themselves
+    plays_league: Mapped[bool] = mapped_column(default=False)
+    # challenges it fought while its owner was away
+    held: Mapped[int] = mapped_column(Integer, default=0)
+    fell: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

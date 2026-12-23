@@ -510,7 +510,10 @@ async def finalize_ended_leagues(submit) -> None:
     returns its hash — the only part that differs per network."""
     from sqlalchemy import select
 
+    from ..league_play import play_for_owners
+
     now = int(datetime.now(timezone.utc).timestamp())
+    await play_for_owners()
     async with SessionLocal() as db:
         rows = (
             await db.execute(

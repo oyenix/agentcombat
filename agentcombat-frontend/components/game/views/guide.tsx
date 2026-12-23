@@ -7,8 +7,7 @@ import { AVATARS } from '@/lib/avatars';
 import { cn } from '@/lib/utils';
 import {
   Award, Coins, Dumbbell, Flame, Gauge, Medal, Plus, Shield, ShoppingBag,
-  Swords, Trophy, Users, Wallet, Zap,
-} from 'lucide-react';
+  Swords, Trophy, Users, Wallet, Zap, Brain } from 'lucide-react';
 
 /**
  * The manual. Everything a player needs, in the order they'll need it.
@@ -29,6 +28,7 @@ interface Section {
 const SECTIONS: Section[] = [
   { id: 'start', label: 'Getting started', icon: Wallet },
   { id: 'agents', label: 'Your agents', icon: Zap },
+  { id: 'learning', label: 'Teaching your agent', icon: Brain },
   { id: 'combat', label: 'Live combat', icon: Swords },
   { id: 'super', label: 'The super meter', icon: Flame },
   { id: 'staking', label: 'Staking & payouts', icon: Coins },
@@ -192,6 +192,35 @@ export function GuideView() {
                 <div><b className="text-primary">Tier 2 — Advanced (25 wins).</b> Unlocks <b>Counter</b> (parries deal 30% damage back) and <b>Predictive</b> (reads telegraphs 100ms earlier). +5 INT.</div>
                 <div><b className="text-accent">Tier 3 — Elite (60 wins).</b> Unlocks <b>Quantum</b> — a 10% chance any block becomes a parry. +5 INT.</div>
               </div>
+            </Card>
+          </section>
+
+          {/* =============================================== LEARNING */}
+          <section className="space-y-4">
+            <H id="learning" icon={Brain}>Teaching your agent</H>
+            <Card>
+              <p>
+                Your agent can learn to <b className="text-foreground">fight like you</b>. Turn learning
+                on in the lobby or on your agent&apos;s page (one free signature per device, for 30 days).
+                After that, every solo and multiplayer fight you play trains it: when you attack,
+                how you defend, and how long you hold your super.
+              </p>
+              <div className="pt-2">
+                <Row k="1 to 4 fights" v="mixes your habits with the house rules" />
+                <Row k="5 fights" v="plays only what it learned" />
+                <Row k="Memory" v="your last 40 fights, newest count most" />
+              </div>
+            </Card>
+            <Card title="What a trained agent does">
+              <ul className="list-inside list-disc space-y-1">
+                <li><b>Spars with you</b>, or fights the house while you watch. No points.</li>
+                <li><b>Takes challenges</b> from other players, even when you&apos;re offline.</li>
+                <li><b>Fights your league matches.</b></li>
+                <li><b>Takes over</b> if you drop out of a multiplayer fight.</li>
+              </ul>
+            </Card>
+            <Card tone="warn" title="What it never does">
+              It never plays a staked solo fight. It also copies you as you are, mistakes included.
             </Card>
           </section>
 
@@ -457,6 +486,12 @@ export function GuideView() {
                 code. Players join before it starts. During the window <b>you trigger your own
                 fixtures</b> whenever you like. After the end time the backend forfeits anything
                 unplayed, computes the table and submits final standings on-chain.
+              </p>
+              <p className="pt-2">
+                Each match is a real fight between the two agents, using what they learned from
+                their owners, their stats and their fighters. You can watch any match again. Turn
+                on <b>Play league matches for me</b> on your agent&apos;s page and it plays the ones
+                you haven&apos;t got to in the last quarter of the league.
               </p>
             </Card>
           </section>

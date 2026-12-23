@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useWallet } from '@/lib/wallet';
 import { api } from '@/lib/api';
-import type { BattleLog, FixtureInfo, LeagueInfo } from '@/lib/types';
+import type { Agent, BattleLog, FixtureInfo, LeagueInfo, MindInfo } from '@/lib/types';
+import { LeaguePlaySwitch } from '@/components/game/agent-mind';
+import Link from 'next/link';
 import { BattleReplay } from '@/components/game/battle-replay';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
-import { Swords, Loader2, Trophy } from 'lucide-react';
+import { Eye, Swords, Loader2, Trophy } from 'lucide-react';
 import { toast } from 'sonner';
 
 function countdown(to: number): string {
@@ -18,10 +20,20 @@ function countdown(to: number): string {
   return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
+function WatchLink({ leagueId, match }: { leagueId: number; match: number }) {
+  return (
+    <Button size="sm" variant="outline" asChild>
+      <Link href={`/combat?league=${leagueId}&match=${match}`}><Eye className="mr-1.5 h-3.5 w-3.5" /> Watch</Link>
+    </Button>
+  );
+}
+
 export function LeagueRoomView({ leagueId }: { leagueId: number }) {
   const { address, connected, signMessage } = useWallet();
   const [league, setLeague] = useState<LeagueInfo | null>(null);
-  const [myAgentIds, setMyAgentIds] = useState<number[]>([]);
+  const [myAgents, setMyAgents] = useState<Agent[]>([]);
+  const [minds, setMinds] = useState<Record<number, MindInfo>>({});
+  const myAgentIds = myAgents.map((a) => a.token_id);
   const [playing, setPlaying] = useState<number | null>(null);
   const [replay, setReplay] = useState<BattleLog | null>(null);
 
@@ -32,8 +44,17 @@ export function LeagueRoomView({ leagueId }: { leagueId: number }) {
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
     if (!connected) return;
-    api.agents(address).then((a) => setMyAgentIds(a.map((x) => x.token_id))).catch(() => {});
+    api.agents(address).then((a) => setMyAgents(a)).catch(() => {});
   }, [connected, address]);
+
+  // my agents in this league, and whether they may play for me
+  const entered = myAgents.filter((a) => league?.entrants.includes(a.token_id));
+  const enteredKey = entered.map((a) => a.token_id).join();
+  useEffect(() => {
+    for (const id of enteredKey ? enteredKey.split(',').map(Number) : []) {
+      api.mind(id).then((m) => setMinds((all) => ({ ...all, [id]: m }))).catch(() => {});
+    }
+  }, [enteredKey]);
 
   async function play(fixture: FixtureInfo) {
     setPlaying(fixture.index);
@@ -41,7 +62,8 @@ export function LeagueRoomView({ leagueId }: { leagueId: number }) {
     try {
       const sig = await signMessage(`agent-arena:play:${leagueId}:${fixture.index}`);
       const out = await api.playFixture(leagueId, fixture.index, address, sig);
-      setReplay(out.battle);
+      // older matches were worked out in rounds; new ones are real fights to watch
+      setReplay(out.battle.rounds ? out.battle : null);
       refresh();
       toast.success(out.battle.winner === fixture.initiator ? 'Fixture won — +3 points!' : 'Fixture lost — +1 point for showing up');
     } catch (e: any) {
@@ -128,6 +150,7 @@ export function LeagueRoomView({ leagueId }: { leagueId: number }) {
                   )}
                   {f.status === 'forfeit' && <span className="ml-2 text-muted-foreground">FORFEITED</span>}
                 </span>
+                {f.watchable && <WatchLink leagueId={leagueId} match={f.index} />}
                 {f.status === 'pending' && inWindow && (
                   <Button size="sm" disabled={playing !== null} onClick={() => play(f)}>
                     {playing === f.index ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Play now'}
@@ -137,8 +160,30 @@ export function LeagueRoomView({ leagueId }: { leagueId: number }) {
               </div>
             ))}
             <p className="pt-1 text-[11px] text-muted-foreground">
-              Opponents don&apos;t need to be online — their agents fight autonomously. They play their reverse fixtures on their own time.
+              Both agents fight with what they learned from their owners, so train yours before
+              you play. You each get one try per match, and nobody needs to be online.
             </p>
+            {league.status === 'active' && entered.map((a) => minds[a.token_id] && (
+              <div key={a.token_id} className="rounded-lg border border-border p-3">
+                <LeaguePlaySwitch agentId={a.token_id} name={a.name} mind={minds[a.token_id]}
+                  onChange={(m) => setMinds((all) => ({ ...all, [a.token_id]: m }))} />
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {(league.fixtures ?? []).some((f) => f.watchable && !myAgentIds.includes(f.initiator)) && (
+        <Card className="border-border bg-card/60">
+          <CardHeader><CardTitle className="font-display text-lg">Other matches</CardTitle></CardHeader>
+          <CardContent className="space-y-2">
+            {(league.fixtures ?? []).filter((f) => f.watchable && !myAgentIds.includes(f.initiator)).map((f) => (
+              <div key={f.index} className="flex items-center justify-between rounded-lg border border-border bg-background/40 px-4 py-2.5 text-sm">
+                <span>Agent #{f.initiator} <span className="text-muted-foreground">vs</span> Agent #{f.opponent}
+                  <span className="ml-2 text-muted-foreground">#{f.winner} won</span></span>
+                <WatchLink leagueId={leagueId} match={f.index} />
+              </div>
+            ))}
           </CardContent>
         </Card>
       )}

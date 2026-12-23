@@ -98,7 +98,7 @@ export function LeaguesView() {
         <h1 className="font-display text-2xl font-bold tracking-wide text-steel sm:text-3xl">LEAGUES</h1>
           <div className="split-line mt-2 w-32" />
         <p className="mt-1 text-sm text-muted-foreground">
-          Room-based, scheduled, async. Play your fixtures whenever you&apos;re online — your opponents&apos; agents fight autonomously. Unplayed fixtures forfeit at the deadline.
+          Room-based, scheduled, async. Your trained agent fights each match, and nobody needs to be online. Unplayed matches forfeit at the deadline, unless you let your agent play them for you.
         </p>
       </div>
 

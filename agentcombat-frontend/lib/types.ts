@@ -98,6 +98,35 @@ export interface FixtureInfo {
   status: 'pending' | 'played' | 'forfeit';
   winner: number;
   hp_diff: number;
+  /** fought by the agents on the live engine, so it can be shown again */
+  watchable?: boolean;
+}
+
+/** What an agent has learned from its owner's fights. */
+export interface MindInfo {
+  fights: number;
+  /** fights until it plays only what it learned */
+  full_at: number;
+  trained: boolean;
+  plays_league: boolean;
+  /** challenges won and lost while its owner was away */
+  held: number;
+  fell: number;
+  style: {
+    attacks_per_10s: number;
+    kick_share: number | null;
+    answers: number | null;
+    lead_ms: number | null;
+    jump_share: number | null;
+    parries: number;
+    super_wait_ms: number | null;
+  } | null;
+}
+
+/** Someone else's trained agent, open to challenges. */
+export interface Rival {
+  token_id: number; name: string; level: number; skin: string;
+  fights: number; held: number; fell: number;
 }
 
 export interface StandingsRow {

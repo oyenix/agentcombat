@@ -23,6 +23,7 @@ from fastapi import WebSocket
 from ..engine.agent_engine import FighterState as ChainStats
 from .bot_ai import BotController
 from .engine import TUNING, CombatMatch
+from .mind import Lesson, Mind, MindController
 
 log = logging.getLogger("arena.combat")
 
@@ -107,11 +108,19 @@ class Room:
     agent_id: int | None = None  # minted agent fighting in slot 0, if any
     solo_game_id: int | None = None  # on-chain staked SoloArena game
     # --- PvP: per-slot identity, since both slots are real players ---
-    mode: str = "solo"                                  # solo | pvp
+    mode: str = "solo"                                  # solo | pvp | watch
     coach: object | None = None    # training only: freezes the fight to teach
     wallets: dict[int, str] = field(default_factory=dict)
     agent_ids: dict[int, int | None] = field(default_factory=dict)
     skins: dict[int, str] = field(default_factory=dict)   # avatar item ids
+    # --- agents that learn from their owners (mind.py, learning.py) ---
+    lessons: dict[int, Lesson] = field(default_factory=dict)  # slot -> this fight
+    taught: dict[int, asyncio.Task] = field(default_factory=dict)  # is it their agent?
+    minds: dict[int, Mind] = field(default_factory=dict)  # steps in if they drop out
+
+    def players(self) -> set[int]:
+        """Slots a person plays."""
+        return {0, 1} - {b.who for b in self.bots}
 
 
 class RoomManager:
@@ -141,7 +150,7 @@ class RoomManager:
 
     async def join(self, room: Room, slot: int, ws: WebSocket) -> None:
         room.humans[slot] = ws
-        needed = {0, 1} - {b.who for b in room.bots}
+        needed = room.players()
         if needed.issubset(room.humans.keys()) and not room.started:
             room.started = True
             room.task = asyncio.create_task(self._run(room))
@@ -150,6 +159,8 @@ class RoomManager:
         """One action per message; the engine rejects anything illegal."""
         if not room.started or not room.match or room.match.over:
             return
+        if slot not in room.players():
+            return  # watching
         kind = msg.get("type")
         if kind == "attack":
             heavy = msg.get("heavy") is True
@@ -171,7 +182,13 @@ class RoomManager:
         if room.started and not room.match.over:
             if all(b.who != slot for b in room.bots):
                 room.match.input_move(slot, 0)
-                room.bots.append(BotController(room.match, slot))
+                # its own agent if it has learned enough to have habits
+                if (mind := room.minds.get(slot)) is not None:
+                    room.bots.append(MindController(room.match, slot, mind))
+                else:
+                    room.bots.append(BotController(room.match, slot))
+                if (lesson := room.lessons.get(slot)) is not None:
+                    lesson.close()
                 log.info("Room %s: slot %s AI takeover", room.room_id, slot)
                 # Tell whoever is left why their opponent suddenly plays
                 # like a bot — silently swapping a human for an AI
@@ -186,6 +203,8 @@ class RoomManager:
                             })
                         except Exception:
                             pass
+        if not room.humans and room.mode == "watch" and room.task is not None:
+            room.task.cancel()  # nothing rides on it and nobody is looking
         if not room.humans and (room.match.over or not room.started):
             self._cleanup(room)
 
@@ -193,6 +212,8 @@ class RoomManager:
 
     async def _run(self, room: Room) -> None:
         m = room.match
+        if room.coach is None:
+            room.lessons = {slot: Lesson(m, slot) for slot in room.players()}
         try:
             # countdown
             for remaining in (3, 2, 1):
@@ -217,9 +238,11 @@ class RoomManager:
                     pass
                 else:
                     # players don't steer; a bot does its own footwork
-                    for slot in {0, 1} - {b.who for b in room.bots}:
+                    for slot in room.players():
                         m.close_in(slot)
                     m.tick(dt)
+                    for lesson in room.lessons.values():
+                        lesson.step()
                     for bot in room.bots:
                         bot.update()
 

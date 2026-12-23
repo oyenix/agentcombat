@@ -1,17 +1,23 @@
 import asyncio
 import logging
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..chain.auth import verify_signature
+from ..combat.abilities import ABILITIES
+from ..combat.mind import VERSION
 from ..config import get_settings
 from ..database import get_db
 from ..engine.agent_engine import FighterState, Personality
 from ..engine.simulator import simulate
-from ..models import AgentCache, AgentLoadout
+from ..learning import describe, mind_row
+from ..models import AgentCache, AgentLoadout, AgentMind, InventoryItem
 from ..schemas import AgentOut
+from .combat import fights_as
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -60,6 +66,59 @@ async def list_agents(
         q = q.where(func.lower(AgentCache.owner) == owner.lower())
     agents = (await db.execute(q)).scalars().all()
     return await _with_skins(db, agents)
+
+
+@router.get("/rivals")
+async def rivals(wallet: str = "", db: AsyncSession = Depends(get_db)):
+    """Other players' trained agents, which can be challenged at any time.
+    Their owners need a fighter, as for all multiplayer."""
+    rows = (await db.execute(
+        select(AgentCache, AgentMind).join(AgentMind, AgentMind.agent_id == AgentCache.token_id)
+        .where(AgentMind.weights.is_not(None), AgentMind.version == VERSION,
+               func.lower(AgentCache.owner) != wallet.lower(),
+               func.lower(AgentCache.owner).in_(
+                   select(InventoryItem.wallet).where(InventoryItem.item_id.in_(list(ABILITIES)))))
+        .order_by(AgentMind.updated_at.desc()).limit(60))).all()
+    skins = {a["token_id"]: a["skin"] for a in await _with_skins(db, [a for a, _ in rows])}
+    owned: dict[str, set[str]] = {}
+    for w, item in (await db.execute(
+            select(InventoryItem.wallet, InventoryItem.item_id)
+            .where(InventoryItem.wallet.in_({a.owner.lower() for a, _ in rows}),
+                   InventoryItem.item_id.in_(list(ABILITIES))))).all():
+        owned.setdefault(w, set()).add(item)
+    return [{"token_id": a.token_id, "name": a.name, "level": a.level,
+             "skin": fights_as(skins[a.token_id], owned.get(a.owner.lower(), set())), "fights": m.fights, "held": m.held, "fell": m.fell}
+            for a, m in rows]
+
+
+@router.get("/{token_id}/mind")
+async def get_mind(token_id: int, db: AsyncSession = Depends(get_db)):
+    """What this agent has learned from its owner."""
+    return describe(await db.get(AgentMind, token_id))
+
+
+class LeaguePlayBody(BaseModel):
+    wallet: str
+    on: bool
+    at: int  # unix seconds; part of the signed message, so it can't be reused
+    signature: str
+
+
+@router.post("/{token_id}/mind/league")
+async def set_league_play(token_id: int, body: LeaguePlayBody,
+                          db: AsyncSession = Depends(get_db)):
+    """Let the agent play league matches its owner hasn't, or stop it."""
+    agent = await db.get(AgentCache, token_id)
+    if agent is None or agent.owner.lower() != body.wallet.lower():
+        raise HTTPException(403, "Not your agent")
+    if abs(time.time() - body.at) > 600:
+        raise HTTPException(400, "This request has expired. Try again.")
+    await verify_signature(body.wallet, body.signature,
+                           f"agent-arena:league-play:{token_id}:{int(body.on)}:{body.at}")
+    row = await mind_row(db, token_id)
+    row.plays_league = body.on
+    await db.commit()
+    return describe(row)
 
 
 @router.get("/{token_id}", response_model=AgentOut)

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { api } from '@/lib/api';
 import { PERSONALITY_NAMES, TIER_NAMES, type Agent, type Battle } from '@/lib/types';
 import { AgentAvatar } from '@/components/game/agent-avatar';
+import { AgentMindCard } from '@/components/game/agent-mind';
 import { StatBar } from '@/components/game/stat-bar';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -51,6 +52,8 @@ export function AgentDetailView({ tokenId }: { tokenId: number }) {
           </div>
         </CardContent>
       </Card>
+
+      <AgentMindCard agent={agent} />
 
       <Card className="border-border bg-card/60">
         <CardHeader><CardTitle className="font-display text-lg">Battle history</CardTitle></CardHeader>

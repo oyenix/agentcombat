@@ -34,7 +34,7 @@ import asyncio
 import logging
 import random
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
@@ -43,12 +43,15 @@ from ..config import get_settings
 from ..database import SessionLocal
 from ..engine.agent_engine import FighterState as ChainStats, Personality
 from ..market.catalog import ITEM_BY_ID, avatar_mods, merge_mods
-from ..models import (AgentCache, AgentLoadout, CombatMatchRecord,
+from ..league_play import STEP_MS, replay, still_true
+from ..models import (AgentCache, AgentLoadout, CombatMatchRecord, Fixture,
                       InventoryItem, PlayerProgress, SoloGame)
 from ..combat.abilities import ABILITIES
 from ..combat.rooms import Room, manager
 from ..combat.matchmaker import Seat, matchmaker, set_on_finish
 from ..combat.coach import Coach
+from ..combat.mind import Mind, MindController
+from ..learning import learn, load_mind, may_teach, mind_row
 
 log = logging.getLogger("arena.combat")
 
@@ -95,6 +98,39 @@ async def _fighter_for(wallet: str, wanted: str, equipped: str) -> str:
     agent, which everyone starts with."""
     owned = await owned_fighters(wallet)
     return next((f for f in (wanted, equipped) if f in owned), "")
+
+
+@dataclass
+class Corner:
+    """An agent ready to fight on its own: everything its owner gives it."""
+
+    agent_id: int
+    owner: str
+    stats: ChainStats
+    fighter: str
+    mods: dict
+    mind: Mind | None
+
+
+def fights_as(equipped: str, owned: set[str]) -> str:
+    """The fighter an agent uses by itself: equipped, or its owner's strongest."""
+    if equipped in owned:
+        return equipped
+    return max(owned, key=lambda f: ITEM_BY_ID[f].point_price, default="")
+
+
+async def corner(agent_id: int) -> Corner | None:
+    """The agent with its equipped fighter, or its owner's strongest one."""
+    async with SessionLocal() as db:
+        cached = await db.get(AgentCache, agent_id)
+        loadout = await db.get(AgentLoadout, agent_id)
+    if cached is None:
+        return None
+    owner = cached.owner.lower()
+    owned = await owned_fighters(owner)
+    fighter = fights_as((loadout and loadout.skin) or "", owned)
+    return Corner(agent_id, owner, await _from_cache(agent_id), fighter,
+                  _mods(fighter, (loadout and loadout.power) or ""), await load_mind(agent_id))
 
 
 def _house_fighter(mine: str, staked: bool, wanted: str = "") -> str:
@@ -222,6 +258,59 @@ async def _settle_stake(room: Room) -> dict:
 
     return {"stake": {"won": won, "settled": True, "tx_hash": tx_hash,
                       "stake_wei": stake_wei, "payout_wei": payout}}
+
+
+async def _learn(room: Room) -> dict[str, dict]:
+    """Teach each player's agent from the fight they just played, if they
+    showed the agent is theirs. slot -> what to tell them."""
+    out = {}
+    for slot, check in room.taught.items():
+        agent_id = room.agent_ids.get(slot)
+        lesson = room.lessons.get(slot)
+        if agent_id is None or lesson is None:
+            continue
+        try:
+            if await check:
+                out[str(slot)] = {"lesson": await learn(agent_id, lesson)}
+        except Exception:  # the fight's own result must still go out
+            log.exception("Agent %s could not learn from this fight", agent_id)
+    return out
+
+
+def _on_message(room: Room, slot: int, wallet: str, msg: dict) -> bool:
+    """True if this was the client's proof that it may teach its agent."""
+    if msg.get("type") != "teach":
+        return False
+    if slot in room.players() and slot not in room.taught:
+        room.taught[slot] = asyncio.create_task(may_teach(wallet, msg))
+    return True
+
+
+async def _finish_solo(room: Room) -> dict:
+    return {**await _award(room), **(await _learn(room)).get("0", {})}
+
+
+async def _finish_spar(room: Room) -> dict:
+    """Against your own agent: it learns, but nothing is won or lost."""
+    return (await _learn(room)).get("0", {})
+
+
+async def _finish_challenge(room: Room) -> dict:
+    async with SessionLocal() as db:
+        row = await mind_row(db, room.agent_ids[1])
+        if room.match.winner == 1:
+            row.held += 1
+        else:
+            row.fell += 1
+        await db.commit()
+    return await _finish_solo(room)
+
+
+async def _finish_pvp(room: Room) -> dict:
+    out = await _award_pvp(room)
+    for slot, extra in (await _learn(room)).items():
+        out.setdefault("by_slot", {}).setdefault(slot, {}).update(extra)
+    return out
 
 
 async def _award(room: Room) -> dict:
@@ -367,7 +456,7 @@ async def _award_pvp(room: Room) -> dict:
     return {"by_slot": out} if out else {}
 
 
-set_on_finish(_award_pvp)
+set_on_finish(_finish_pvp)
 
 
 @router.websocket("/ws/combat/pvp")
@@ -439,16 +528,60 @@ async def pvp(ws: WebSocket):
         },
     })
 
+    if (mind := await load_mind(agent_id)) is not None:
+        room.minds[slot] = mind
     await manager.join(room, slot, ws)
 
     try:
         while True:
             msg = await ws.receive_json()
-            await manager.handle_input(room, slot, msg)
+            if not _on_message(room, slot, wallet, msg):
+                await manager.handle_input(room, slot, msg)
     except WebSocketDisconnect:
         await manager.leave(room, slot)
     except Exception:
         await manager.leave(room, slot)
+
+
+@router.websocket("/ws/combat/replay")
+async def watch_league_match(ws: WebSocket):
+    """Show a league match again, exactly as the agents fought it."""
+    await ws.accept()
+    try:
+        league_id, idx = (int(ws.query_params.get(k) or "") for k in ("league", "match"))
+    except ValueError:
+        return await _refuse(ws, "Match not found")
+    async with SessionLocal() as db:
+        f = (await db.execute(select(Fixture).where(
+            Fixture.league_id == league_id, Fixture.idx == idx))).scalar_one_or_none()
+    record = f.log if f is not None else {}
+    if record.get("mode") != "agents":
+        return await _refuse(ws, "Match not found")
+    if not await asyncio.to_thread(still_true, record):
+        return await _refuse(ws, "The fight rules have changed since this match, "
+                                 "so it can't be shown again.")
+    me, foe = record["corners"]
+    try:
+        await ws.send_json({"kind": "matched", "you": 0, "skin": me["fighter"],
+                            "name": me["stats"]["name"], "opponent": {
+                                "name": foe["stats"]["name"], "skin": foe["fighter"],
+                                "level": foe["stats"]["level"]}})
+        for n in (3, 2, 1):
+            await ws.send_json({"kind": "countdown", "n": n})
+            await asyncio.sleep(1)
+        await ws.send_json({"kind": "fight"})
+        due = asyncio.get_running_loop().time()
+        for m in replay(record):
+            # inputs land after a step, so their events go out with the next one
+            await ws.send_json({"kind": "state", **m.snapshot()})
+            m.events = []
+            due += STEP_MS / 1000
+            await asyncio.sleep(max(0, due - asyncio.get_running_loop().time()))
+        await ws.send_json({"kind": "result", "winner": m.winner, "win_reason": m.win_reason,
+                            "log": m.result_log()})
+        await ws.close()
+    except Exception:
+        pass  # they stopped watching
 
 
 @router.websocket("/ws/combat/practice")
@@ -467,6 +600,15 @@ async def practice(ws: WebSocket):
     solo_game_id: int | None = None
     if player is None and (training or not q.get("game_id")):
         await _refuse(ws, NEEDS_AGENT)
+        return
+    # Fights with trained agents. Never with a stake on them: an agent that
+    # plays by itself could be left to drain the prize pool.
+    mode = q.get("mode") or ""
+    if mode in ("spar", "watch", "challenge") and not training:
+        if q.get("game_id"):
+            await _refuse(ws, "Trained agents don't fight for stakes.")
+            return
+        await _agent_fight(ws, mode, wallet, agent_id, player)
         return
     if q.get("game_id") and not training:
         import asyncio as _aio
@@ -538,10 +680,11 @@ async def practice(ws: WebSocket):
     room = manager.create(
         room_id=f"practice-{uuid.uuid4().hex[:8]}",
         a=me, b=bot, bot_slots=[1], mods_a=mods_a, mods_b=mods_b,
-        on_finish=_award,
+        on_finish=_finish_solo,
     )
     room.wallet = wallet
     room.agent_id = agent_id
+    room.agent_ids = {0: agent_id}
     room.solo_game_id = solo_game_id
     # Training: attach the coach that freezes the fight at each teachable
     # moment. Nothing is recorded for a tutorial run.
@@ -549,12 +692,71 @@ async def practice(ws: WebSocket):
         room.coach = Coach()
         room.wallet = ""
         room.agent_id = None
-    await manager.join(room, 0, ws)
+    await _play(ws, room, wallet)
 
+
+async def _agent_fight(ws: WebSocket, mode: str, wallet: str, agent_id: int, player) -> None:
+    """spar: you against your own agent. watch: your agent against the house.
+    challenge: you against someone else's agent, whether or not they're here."""
+    q = ws.query_params
+    me, equipped, perk = player
+    mine = await corner(agent_id)
+    fighter = await _fighter_for(wallet, q.get("fighter") or "", equipped) or mine.fighter
+    mods = _mods(fighter, perk)
+
+    if mode == "challenge":
+        if not fighter:
+            return await _refuse(ws, NEEDS_FIGHTER)
+        try:
+            foe = await corner(int(q.get("rival") or ""))
+        except ValueError:
+            foe = None
+        if foe is None or foe.mind is None or not foe.fighter or foe.owner == wallet:
+            return await _refuse(ws, "That agent can't be challenged right now.")
+    else:
+        foe = mine
+        if mine.mind is None:
+            return await _refuse(ws, "Your agent hasn't learned anything yet. "
+                                     "Turn on learning and play a fight first.")
+
+    if mode == "watch":
+        level = int(q.get("difficulty", 60))
+        house = _house_fighter(fighter, False, q.get("opponent") or "")
+        b = _synthetic(ITEM_BY_ID[house].name, int(q.get("bot_personality", 1)), level, 2)
+        mods_b, skin = _mods(house), house
+    else:
+        b, mods_b, skin = foe.stats, foe.mods, foe.fighter
+
+    room = manager.create(
+        room_id=f"{mode}-{uuid.uuid4().hex[:8]}", a=me, b=b, mods_a=mods, mods_b=mods_b,
+        bot_slots=[1] if mode == "watch" else [],
+        on_finish={"spar": _finish_spar, "challenge": _finish_challenge}.get(mode),
+    )
+    room.agent_ids = {0: agent_id, 1: foe.agent_id}
+    if mode == "watch":
+        room.mode = "watch"
+        room.bots.append(MindController(room.match, 0, mine.mind))
+    else:
+        room.bots.append(MindController(room.match, 1, foe.mind))
+    if mode == "challenge":  # points and XP, as for any free fight
+        room.wallet, room.agent_id = wallet, agent_id
+    try:
+        await ws.send_json({"kind": "matched", "you": 0, "opponent": {
+            "name": b.name, "skin": skin, "level": b.level}})
+    except Exception:
+        manager._cleanup(room)
+        return
+    await _play(ws, room, wallet)
+
+
+async def _play(ws: WebSocket, room: Room, wallet: str) -> None:
+    """Start a one-player room and pass on what the player does."""
+    await manager.join(room, 0, ws)
     try:
         while True:
             msg = await ws.receive_json()
-            await manager.handle_input(room, 0, msg)
+            if not _on_message(room, 0, wallet, msg):
+                await manager.handle_input(room, 0, msg)
     except WebSocketDisconnect:
         await manager.leave(room, 0)
     except Exception:
