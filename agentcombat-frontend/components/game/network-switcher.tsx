@@ -11,7 +11,6 @@ import { connectStarknet, starknetWallet } from '@/lib/starknet';
 export function NetworkSwitcher() {
   const network = useNetwork();
   const [busy, setBusy] = useState(false);
-  if (!starknetAvailable) return null;
 
   async function pick(id: NetworkId) {
     setBusy(true);
@@ -31,14 +30,17 @@ export function NetworkSwitcher() {
 
   return (
     <select
-      aria-label="Network"
+      aria-label="Switch chain"
+      title="Switch chain"
       value={network.id}
       disabled={busy}
       onChange={(e) => pick(e.target.value as NetworkId)}
-      className="h-8 rounded-lg border border-border bg-background px-1.5 text-xs font-semibold text-foreground outline-none focus:border-primary"
+      className="h-9 rounded-lg border border-primary/50 bg-background px-2 text-xs font-semibold text-foreground outline-none focus:border-primary"
     >
       {Object.values(NETWORKS).map((n) => (
-        <option key={n.id} value={n.id}>{n.id === 'base' ? 'Base' : 'Starknet'}</option>
+        <option key={n.id} value={n.id} disabled={n.id === 'starknet' && !starknetAvailable}>
+          {n.id === 'base' ? 'Base' : `Starknet${starknetAvailable ? '' : ' (soon)'}`}
+        </option>
       ))}
     </select>
   );

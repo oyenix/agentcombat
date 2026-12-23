@@ -14,6 +14,8 @@ import { Zap, Swords, Trophy, Home, Plus, Dumbbell, LogOut, Wallet, Users, Medal
 import { Toaster } from 'sonner';
 import { NetworkSwitcher } from '@/components/game/network-switcher';
 import { useNetwork } from '@/lib/network';
+import { AgentGate } from '@/components/game/agent-gate';
+import { isFightPage, useHasAgent } from '@/lib/has-agent';
 import { SignInSheet, PinGate } from '@/components/game/wallet-gate';
 
 const NAV_ITEMS: { href: string; label: string; icon: React.ElementType }[] = [
@@ -56,7 +58,9 @@ function useIsMobile() {
 export function NavShell({ children }: { children: React.ReactNode }) {
   const { connected, address, connect, connecting, disconnect, mode, unlocked, hasPin } = useWallet();
   const { label } = useNetwork();
-  const pathname = usePathname();
+  const pathname = usePathname() ?? '/';
+  const agent = useHasAgent(address, pathname);
+  const gated = isFightPage(pathname) && !(connected && agent.check === 'yes');
   const [points, setPoints] = useState<number | null>(null);
   const isMobile = useIsMobile();
   const [showMenu, setShowMenu] = useState(false);
@@ -107,7 +111,8 @@ export function NavShell({ children }: { children: React.ReactNode }) {
   // because it renders the real combat screen — the portrait /training
   // page itself deliberately is NOT.
   const GAME_SCREENS = ['/combat', '/training/fight', '/pvp'];
-  const isGameScreen = GAME_SCREENS.some((p) => pathname?.startsWith(p));
+  // Until the player owns an agent these show the gate, inside the normal shell.
+  const isGameScreen = !gated && GAME_SCREENS.some((p) => pathname.startsWith(p));
 
   // Everything that is NOT a game screen is portrait, plain and scrollable.
   // Combat is the only screen allowed to lock landscape, so on the way out
@@ -121,6 +126,10 @@ export function NavShell({ children }: { children: React.ReactNode }) {
   if (isGameScreen) {
     return <>{children}</>;
   }
+
+  const page = gated
+    ? <AgentGate connected={connected} check={agent.check} network={label} onRetry={agent.retry} />
+    : children;
 
   if (isMobile) {
     return (
@@ -173,7 +182,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
           className="relative z-10 px-4 pt-6"
           style={{ paddingBottom: 'calc(6rem + env(safe-area-inset-bottom))' }}
         >
-          {connected ? children : (
+          {connected ? page : (
             <div className="flex flex-col items-center gap-4 py-24 text-center">
               <img src="/logo.png" alt="" className="h-16 w-16 opacity-80" draggable={false} />
               <p className="max-w-xs text-sm text-muted-foreground">
@@ -301,7 +310,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <main className="relative z-10 mx-auto max-w-7xl px-4 py-8 sm:px-6">
-        {children}
+        {page}
       </main>
       <Toaster theme="dark" position="bottom-right" />
       <SignInSheet open={showSignIn} onClose={() => setShowSignIn(false)} />

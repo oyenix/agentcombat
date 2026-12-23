@@ -1,10 +1,12 @@
 """Combat WebSocket endpoints — this IS solo mode.
 
+Every fight needs an agent the wallet owns: without one the server refuses.
+
 Free play: connect to
-  /ws/combat/practice?personality=0&bot_personality=2&difficulty=60
-and fight a bot immediately. Add &wallet=0x..(&agent_id=..) and the match
-IS recorded: the wallet earns achievement points every fight, and a real
-agent's wins/losses/XP move.
+  /ws/combat/practice?wallet=0x..&agent_id=1&opponent=av_titan
+    &bot_personality=2&difficulty=60
+and fight a bot immediately. The match IS recorded: the wallet earns
+achievement points every fight, and the agent's wins/losses/XP move.
 
 Staked play: call SoloArena.play(agentId, botId) with a stake attached, then
 connect with &game_id=<gameId>&wallet=&agent_id=. The result of THIS live
@@ -12,13 +14,13 @@ fight is what the server submits on-chain (submitResult) — win and the
 contract pays 1.8x. Abandoned staked games are swept by the listener so
 stakes never lock. The on-chain botId is only an escrow reference; the
 opponent you actually fight is the tap AI with your own agent's stats. The
-difficulty, style and bot_id parameters only count in free play.
+difficulty and style parameters only count in free play.
 
 Rewards (wallet connected):
   win:  50 pts + score/10   loss: score/20   (see _award)
-Fighters: &fighter=av_.. picks who you play as. Solo may use any of them;
-PvP only ones the wallet has bought. The house fighter is drawn by the server
-and announced in the `matched` message.
+Fighters: in solo the player only picks who they fight (&opponent=av_..) and
+their agent goes in as whatever it has equipped. In PvP &fighter=av_.. picks
+one the wallet has bought. The `matched` message says who the opponent is.
 Messages client -> server: {"type":"attack","heavy":bool} | {"type":"defend"}
   | {"type":"super"} | {"type":"move","dir":-1|0|1} | {"type":"jump"} | {"type":"skill"}
 Messages server -> client: countdown / fight / state / result
@@ -87,14 +89,15 @@ async def _owned_fighters(wallet: str) -> set[str]:
         return {i for i in rows.scalars() if i in ABILITIES}
 
 
-def _house_fighter(mine: str, staked: bool) -> str:
-    """Anyone, in a free fight. With money on it the house sends someone at
-    least as strong, so picking the top fighter for free isn't an edge."""
+def _house_fighter(mine: str, staked: bool, wanted: str = "") -> str:
+    """The opponent the player asked for, or anyone. With money on it the
+    house only sends someone at least as strong as the player's fighter, so
+    nobody can stake against a pushover."""
     pool = list(ABILITIES)
     if staked and mine in ABILITIES:
         pool = [f for f in pool
                 if ITEM_BY_ID[f].point_price >= ITEM_BY_ID[mine].point_price]
-    return random.choice(pool)
+    return wanted if wanted in pool else random.choice(pool)
 
 
 def _house_match(me: ChainStats) -> ChainStats:
@@ -268,35 +271,38 @@ async def _award(room: Room) -> dict:
     return extra
 
 
-async def _load_player(wallet: str, agent_id: int | None, fallback_name: str):
-    """(stats, equipped skin, equipped perk, name, agent_id) for a player's agent.
+def _agent_id(q) -> int | None:
+    try:
+        return int(q.get("agent_id") or "")
+    except ValueError:
+        return None
+
+
+async def _load_player(wallet: str, agent_id: int | None):
+    """(stats, equipped fighter, equipped perk) of an agent this wallet owns,
+    or None.
 
     Ownership is checked here rather than trusted from the client: a
     forged agent_id would otherwise let anyone fight with someone else's
     maxed-out agent and its avatar bonuses.
     """
-    stats = None
-    skin = perk = ""
-    if agent_id is not None:
-        async with SessionLocal() as db:
-            cached = await db.get(AgentCache, agent_id)
-            if cached is not None and wallet and cached.owner.lower() == wallet.lower():
-                loadout = await db.get(AgentLoadout, agent_id)
-                if loadout:
-                    skin, perk = loadout.skin or "", loadout.power or ""
-                stats = ChainStats(
-                    token_id=cached.token_id,
-                    name=cached.name,
-                    personality=Personality(cached.personality),
-                    attack=cached.attack, defense=cached.defense,
-                    speed=cached.speed, intelligence=cached.intelligence,
-                    level=cached.level, tier=1,
-                )
-    if stats is None:
-        # no agent (or not theirs): fight as an even, unmodified stand-in
-        agent_id = None
-        stats = _synthetic(fallback_name, 0, 70, 1)
-    return stats, skin, perk, stats.name, agent_id
+    if not wallet or agent_id is None:
+        return None
+    async with SessionLocal() as db:
+        cached = await db.get(AgentCache, agent_id)
+        if cached is None or cached.owner.lower() != wallet:
+            return None
+        loadout = await db.get(AgentLoadout, agent_id)
+    stats = await _from_cache(agent_id)
+    return stats, (loadout and loadout.skin) or "", (loadout and loadout.power) or ""
+
+
+async def _refuse(ws: WebSocket, message: str) -> None:
+    await ws.send_json({"kind": "error", "message": message})
+    await ws.close()
+
+
+NEEDS_AGENT = "Mint an agent first. You can only fight with an agent you own."
 
 
 async def _award_pvp(room: Room) -> dict:
@@ -371,10 +377,14 @@ async def pvp(ws: WebSocket):
         await ws.close()
         return
 
-    agent_id = int(q["agent_id"]) if q.get("agent_id") else None
+    agent_id = _agent_id(q)
     code = q.get("room") or ""
 
-    stats, equipped, perk, name, agent_id = await _load_player(wallet, agent_id, "Challenger")
+    player = await _load_player(wallet, agent_id)
+    if player is None:
+        await _refuse(ws, NEEDS_AGENT)
+        return
+    stats, equipped, perk = player
     fighter = q.get("fighter") or equipped
     if fighter not in await _owned_fighters(wallet):
         await ws.send_json({"kind": "error", "message":
@@ -383,7 +393,7 @@ async def pvp(ws: WebSocket):
         await ws.close()
         return
     seat = Seat(ws=ws, wallet=wallet, agent_id=agent_id, stats=stats,
-                mods=_mods(fighter, perk), skin=fighter, name=name)
+                mods=_mods(fighter, perk), skin=fighter, name=stats.name)
 
     await ws.send_json({
         "kind": "queued",
@@ -441,13 +451,17 @@ async def practice(ws: WebSocket):
     q = ws.query_params
 
     wallet = (q.get("wallet") or "").lower()
-    agent_id = int(q["agent_id"]) if q.get("agent_id") else None
+    agent_id = _agent_id(q)
+    player = await _load_player(wallet, agent_id)
 
     # Staked solo: the game must be indexed, pending, and owned by this
     # wallet. The listener indexes SoloPlayed within ~2 blocks; retry
     # briefly to cover the race with the tx confirmation.
     training = q.get("tutorial") in ("1", "true", "yes")
     solo_game_id: int | None = None
+    if player is None and (training or not q.get("game_id")):
+        await _refuse(ws, NEEDS_AGENT)
+        return
     if q.get("game_id") and not training:
         import asyncio as _aio
 
@@ -478,21 +492,19 @@ async def practice(ws: WebSocket):
         _fought.add(gid)
         solo_game_id = gid
         agent_id = g.agent_id  # the one that was staked, not one named later
+        player = await _load_player(wallet, agent_id)
 
-    me = None
-    if agent_id is not None:
-        me = await _from_cache(agent_id)
-    if me is None:
-        agent_id = None  # unknown agent: fight, but don't credit a ghost
-        power = 70 if solo_game_id is not None else int(q.get("power", 70))
-        me = _synthetic("You", int(q.get("personality", 0)), power, 1)
+    if player is None:
+        # Only a staked game gets here. The contract checked who owns the agent
+        # when it took the money, so an agent we haven't indexed (or one sold
+        # since) still gets its even fight. It just isn't credited.
+        agent_id = None
+        player = _synthetic("You", 0, 70, 1), "", ""
+    me, fighter, perk = player
 
-    bot = None
     if solo_game_id is not None:
         bot = _house_match(me)
-    elif q.get("bot_id"):
-        bot = await _from_cache(int(q["bot_id"]))
-    if bot is None:
+    else:
         bot = _synthetic(
             "Sparring Bot",
             int(q.get("bot_personality", 1)),
@@ -500,22 +512,13 @@ async def practice(ws: WebSocket):
             2,
         )
 
-    # Solo is open to every fighter, bought or not. An agent's own equipped
-    # one is the default, and its perk applies whoever it plays as.
-    equipped = perk = ""
-    if agent_id is not None:
-        async with SessionLocal() as db:
-            if l := await db.get(AgentLoadout, agent_id):
-                equipped, perk = l.skin or "", l.power or ""
-    fighter = q.get("fighter") or ""
-    if fighter not in ABILITIES:
-        fighter = equipped if equipped in ABILITIES else ""
     if training:
-        fighter, house = TRAINING_FIGHTER, ""
-        mods_a, mods_b = {"ability": fighter}, {}
+        # Everyone learns on the same stats and kit: the lessons are timed for it.
+        me = replace(_synthetic(me.name, 0, 72, 1), token_id=me.token_id)
+        mods_a, mods_b = {"ability": TRAINING_FIGHTER}, {}
     else:
         staked = solo_game_id is not None
-        house = _house_fighter(fighter, staked)
+        house = _house_fighter(fighter, staked, q.get("opponent") or "")
         mods_a, mods_b = _mods(fighter, perk), _mods(house, perk if staked else "")
         try:
             await ws.send_json({"kind": "matched", "you": 0, "opponent": {

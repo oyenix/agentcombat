@@ -355,9 +355,9 @@ export function GuideView() {
             </Card>
 
             <Card tone="good" title="Who you can fight as">
-              Against the AI you can play as <b>any fighter</b>, bought or not. Against other
-              people you can only bring <b>fighters you own</b>, and you face the one your
-              opponent brought.
+              You always fight as <b>an agent you minted</b>. In solo you choose your
+              opponent, and your agent uses the fighter it has equipped. Against other people
+              you bring a <b>fighter you own</b> and face the one they brought.
             </Card>
 
             <Card title="What a pricier fighter buys">
