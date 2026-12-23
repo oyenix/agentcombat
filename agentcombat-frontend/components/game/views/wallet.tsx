@@ -4,7 +4,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatEther } from 'viem';
 import { toast } from 'sonner';
 import { useWallet, shortAddr } from '@/lib/wallet';
-import { getPublicClient, baseSepolia } from '@/lib/chain';
+import { onchain } from '@/lib/actions';
+import { useNetwork } from '@/lib/network';
+import { fmtAmount } from '@/lib/price';
+import { chain } from '@/lib/chain';
 import { loadSession, walletApi } from '@/lib/embedded-wallet';
 import { PinGate, SignInSheet } from '@/components/game/wallet-gate';
 import { SendModal } from '@/components/game/send-modal';
@@ -14,8 +17,6 @@ import {
   AlertTriangle, Check, Copy, Eye, EyeOff, Lock, LogOut, RefreshCw,
   Send, ShieldCheck, Unlock, Wallet as WalletIcon, KeyRound, Loader2, Download,
 } from 'lucide-react';
-
-const EXPLORER = baseSepolia.blockExplorers?.default.url ?? '';
 
 function Row({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
@@ -54,8 +55,10 @@ export function WalletView() {
     address, connected, mode, unlocked, hasPin, session, disconnect, lock,
   } = useWallet();
 
+  const network = useNetwork();
+  const starknet = network.id === 'starknet';
   const [balance, setBalance] = useState<bigint | null>(null);
-  const [addresses, setAddresses] = useState<{ evm: string; solana: string | null; stellar: string | null } | null>(null);
+  const [addresses, setAddresses] = useState<{ evm: string; starknet: string | null; solana: string | null; stellar: string | null } | null>(null);
   const [showSignIn, setShowSignIn] = useState(false);
   const [showPin, setShowPin] = useState(false);
   const [showSend, setShowSend] = useState(false);
@@ -69,7 +72,7 @@ export function WalletView() {
   const loadBalance = useCallback(async () => {
     if (!address) return;
     try {
-      setBalance(await getPublicClient().getBalance({ address: address as `0x${string}` }));
+      setBalance(await onchain().balance(address));
     } catch { /* rpc hiccup */ }
   }, [address]);
 
@@ -107,7 +110,7 @@ export function WalletView() {
           <h1 className="font-display text-2xl font-bold text-steel">YOUR WALLET</h1>
           <p className="text-sm text-muted-foreground">
             Sign in with Google and a wallet is created for you instantly — then fund it
-            with ETH to mint agents, stake on fights and buy avatars.
+            with {network.symbol} to mint agents, stake on fights and buy avatars.
           </p>
           <Button onClick={() => setShowSignIn(true)} size="lg" className="font-display tracking-widest">
             GET STARTED
@@ -148,17 +151,15 @@ export function WalletView() {
       <div className="rounded-2xl border border-primary/40 bg-vs-split p-5">
         <div className="font-display text-[10px] tracking-[0.3em] text-muted-foreground">BALANCE</div>
         <div className="mt-1 font-display text-4xl font-black text-steel">
-          {bal === null ? '—' : bal.toFixed(4)} <span className="text-lg text-primary">ETH</span>
+          {bal === null ? '—' : bal >= 0.001 ? bal.toFixed(4) : fmtAmount(bal)} <span className="text-lg text-primary">{network.symbol}</span>
         </div>
         <div className="mt-3">
-          <CopyField label="YOUR ADDRESS (BASE SEPOLIA)" value={address} />
+          <CopyField label={`YOUR ADDRESS (${network.label.toUpperCase()})`} value={address} />
         </div>
-        {EXPLORER && (
-          <a href={`${EXPLORER}/address/${address}`} target="_blank" rel="noreferrer"
-            className="mt-2 inline-block text-[11px] text-primary hover:underline">
-            View on explorer ↗
-          </a>
-        )}
+        <a href={network.addressUrl(address)} target="_blank" rel="noreferrer"
+          className="mt-2 inline-block text-[11px] text-primary hover:underline">
+          View on explorer ↗
+        </a>
       </div>
 
       {empty && (
@@ -167,10 +168,11 @@ export function WalletView() {
             <AlertTriangle className="h-4 w-4" /> FUND YOUR WALLET TO PLAY
           </div>
           <p className="mt-1.5 text-xs text-muted-foreground">
-            Your wallet is empty. Send ETH to the address above — from an exchange, or from
-            another wallet — on <b className="text-foreground">Base Sepolia (chain {baseSepolia.id})</b>.
+            Your wallet is empty. Send {network.symbol} to the address above — from an exchange, or from
+            another wallet — on <b className="text-foreground">{network.label}{starknet ? '' : ` (chain ${chain.id})`}</b>.
             You need a small amount for gas before you can mint an agent, and more if you
             want to stake on fights.
+            {starknet && embedded && ' Your first action also sets up your Starknet account, which costs a small one-time fee.'}
           </p>
         </div>
       )}
@@ -214,19 +216,22 @@ export function WalletView() {
             <div className="mb-2 font-display text-sm font-bold tracking-wide">ACCOUNT</div>
             <Row label="Type" value="Embedded (social sign-in)" />
             <Row label="Signed in with" value={(session?.linked_socials ?? []).join(', ') || '—'} />
-            <Row label="Network" value={`${baseSepolia.name} · ${baseSepolia.id}`} />
+            <Row label="Network" value={network.label} />
             <Row label="PIN" value={hasPin ? 'Set' : 'Not set'} />
             <Row label="Security questions" value={sq?.has_security_questions ? 'Set' : 'Not set'} />
           </div>
 
           {/* other chains this seed controls */}
-          {addresses && (addresses.solana || addresses.stellar) && (
+          {addresses && (starknet || addresses.starknet || addresses.solana || addresses.stellar) && (
             <div className="space-y-2 rounded-xl border border-border bg-card/40 p-4">
               <div className="font-display text-sm font-bold tracking-wide">OTHER ADDRESSES</div>
               <p className="text-xs text-muted-foreground">
-                The same recovery phrase controls these. Agent Arena only uses the Base Sepolia
-                address above.
+                The same recovery phrase controls these. On {network.label}, the game only uses
+                the address above.
               </p>
+              {starknet
+                ? <CopyField label="BASE" value={addresses.evm} />
+                : addresses.starknet && <CopyField label="STARKNET" value={addresses.starknet} />}
               {addresses.solana && <CopyField label="SOLANA" value={addresses.solana} />}
               {addresses.stellar && <CopyField label="STELLAR" value={addresses.stellar} />}
             </div>
@@ -239,7 +244,7 @@ export function WalletView() {
             </div>
             <p className="text-xs text-muted-foreground">
               Twelve words that <b className="text-foreground">are</b> your wallet. Anyone who
-              has them owns your agents and your ETH. Write them down offline and never paste
+              has them owns your agents and your {network.symbol}. Write them down offline and never paste
               them into anything.
             </p>
 

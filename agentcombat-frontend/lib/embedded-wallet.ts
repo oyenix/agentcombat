@@ -1,6 +1,7 @@
 'use client';
 
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
+import { getNetwork } from './network';
 import { getSupabase } from './supabase';
 
 /**
@@ -17,7 +18,10 @@ import { getSupabase } from './supabase';
  * transaction we must hold the key locally:
  *
  *     PIN -> /wallet/verify-pin -> single-use signing grant (120s)
- *         -> /wallet/export-privatekey -> viem local account (memory only)
+ *         -> /wallet/export-privatekey -> signing key (memory only)
+ *
+ * One login gives the player an address on every chain, all from one seed.
+ * We unlock only the key for the network they're on.
  *
  * That key is kept in a module-local variable, never in localStorage,
  * sessionStorage, cookies, or React state, and is dropped on lock/logout.
@@ -28,14 +32,22 @@ import { getSupabase } from './supabase';
  */
 
 const WALLET_API =
-  process.env.NEXT_PUBLIC_WALLET_API ??
+  process.env.NEXT_PUBLIC_WALLET_API ||
   'https://thoughtful-carmencita-faucetdrops-02a54589.koyeb.app';
+
+/** Ids the wallet service uses to pick which key to export. The EVM key is the
+ *  same on every EVM chain, so Base mainnet's id also covers Base Sepolia,
+ *  which the service doesn't list. */
+const KEY_EVM = 8453;
+const KEY_STARKNET = 902;
 
 const SESSION_KEY = 'agent-arena:wallet-session';
 
 export interface WalletSession {
   token: string;
+  /** EVM address, also the account id */
   address: string;
+  starknet_address?: string | null;
   solana_address?: string | null;
   stellar_address?: string | null;
   linked_socials: string[];
@@ -48,6 +60,22 @@ export interface WalletMe {
   created_at: string;
   has_pin: boolean;
   has_security_questions: boolean;
+}
+
+/** The wallet service rejected the session: expired, or the wallet is locked. */
+export class SessionEndedError extends Error {}
+
+/**
+ * Ask the app shell to open the PIN sheet.
+ *
+ * A window event rather than a callback registry: transactions are sent
+ * from a dozen places that have no idea the wallet might be embedded, and
+ * threading an "onLocked" handler through all of them would be noise.
+ */
+export function requestUnlock(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('agent-arena:wallet-locked'));
+  }
 }
 
 /** Thrown when a transaction is attempted while the wallet is locked. */
@@ -86,17 +114,23 @@ export function clearSession(): void {
 // serialises props), and never persisted.
 
 let _account: PrivateKeyAccount | null = null;
+let _starknetKey: string | null = null;
 
 export function getSigningAccount(): PrivateKeyAccount | null {
   return _account;
 }
 
+export function getStarknetKey(): string | null {
+  return _starknetKey;
+}
+
 export function isUnlocked(): boolean {
-  return _account !== null;
+  return _account !== null || _starknetKey !== null;
 }
 
 export function lock(): void {
   _account = null;
+  _starknetKey = null;
 }
 
 // ------------------------------------------------------------------ HTTP
@@ -118,9 +152,14 @@ async function req<T>(
   let data: any;
   try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
   if (!res.ok) {
-    throw new Error(
-      typeof data?.detail === 'string' ? data.detail : `Wallet service error (${res.status})`,
-    );
+    const message =
+      typeof data?.detail === 'string' ? data.detail : `Wallet service error (${res.status})`;
+    // Reads take no input, so a refusal there is about the session itself
+    // (elsewhere a 401 can also mean "wrong PIN")
+    if (!opts.method && (res.status === 401 || res.status === 403)) {
+      throw new SessionEndedError(message);
+    }
+    throw new Error(message);
   }
   return data as T;
 }
@@ -178,6 +217,7 @@ async function walletLoginWithSupabaseToken(
   const out: WalletSession = {
     token: res.token,
     address: (res.evm_address ?? res.address).toLowerCase(),
+    starknet_address: res.starknet_address ?? null,
     solana_address: res.solana_address ?? null,
     stellar_address: res.stellar_address ?? null,
     linked_socials: res.linked_socials ?? [],
@@ -328,7 +368,7 @@ export const walletApi = {
   me: (token: string) => req<WalletMe>('/wallet/me', { token }),
 
   addresses: (token: string) =>
-    req<{ evm: string; solana: string | null; stellar: string | null;
+    req<{ evm: string; starknet: string | null; solana: string | null; stellar: string | null;
           wallet_type: string; has_mnemonic: boolean }>('/wallet/all-addresses', { token }),
 
   setPin: (token: string, pin: string, currentPin?: string) =>
@@ -394,7 +434,7 @@ export const walletApi = {
 };
 
 /**
- * Exchange a PIN for an in-memory signing account.
+ * Exchange a PIN for the current network's signing key, held in memory.
  *
  * One PIN entry unlocks the wallet for the session rather than per
  * transaction: the grant is single-use and only lives 2 minutes, so
@@ -404,13 +444,14 @@ export const walletApi = {
 export async function unlockWithPin(
   token: string,
   pin: string,
-  chainId: number,
-): Promise<PrivateKeyAccount> {
+): Promise<void> {
   const { signing_grant } = await walletApi.verifyPin(token, pin);
-  const { private_key } = await walletApi.exportPrivateKey(token, signing_grant, chainId);
+  const starknet = getNetwork().id === 'starknet';
+  const { private_key } = await walletApi.exportPrivateKey(
+    token, signing_grant, starknet ? KEY_STARKNET : KEY_EVM);
   const key = (private_key.startsWith('0x') ? private_key : `0x${private_key}`) as `0x${string}`;
-  _account = privateKeyToAccount(key);
-  return _account;
+  if (starknet) _starknetKey = key;
+  else _account = privateKeyToAccount(key);
 }
 
 /** Open a popup synchronously (before any await) so mobile doesn't block it. */

@@ -8,7 +8,7 @@ pub trait IBattleRecorder<T> {
     fn record_battle(ref self: T, token_id: u256, won: bool, xp_gained: u64);
 }
 
-/// Send `amount` of the BOT token from this contract to `to`.
+/// Send `amount` of the STRK token from this contract to `to`.
 pub fn pay(token: ContractAddress, to: ContractAddress, amount: u256) {
     if amount == 0 {
         return;
@@ -17,7 +17,7 @@ pub fn pay(token: ContractAddress, to: ContractAddress, amount: u256) {
     assert(ok, 'TRANSFER_FAILED');
 }
 
-/// Pull `amount` of the BOT token from `from` into `to` (needs prior approve).
+/// Pull `amount` of the STRK token from `from` into `to` (needs prior approve).
 pub fn pull(token: ContractAddress, from: ContractAddress, to: ContractAddress, amount: u256) {
     if amount == 0 {
         return;

@@ -1,18 +1,17 @@
 'use client';
 
 import { useState } from 'react';
-import { createWalletClient, custom, http, isAddress, parseEther } from 'viem';
+import { parseEther } from 'viem';
 import { useWallet } from '@/lib/wallet';
-import { baseSepolia } from '@/lib/chain';
-import { getSigningAccount } from '@/lib/embedded-wallet';
+import { onchain } from '@/lib/actions';
+import { useNetwork } from '@/lib/network';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { Loader2, Lock, Send, Unlock, X } from 'lucide-react';
 
-const EXPLORER = baseSepolia.blockExplorers?.default.url ?? '';
-
 export function SendModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { address, mode, unlocked, hasPin, unlock, setPin } = useWallet();
+  const network = useNetwork();
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   const [pin, setPinValue] = useState('');
@@ -30,7 +29,7 @@ export function SendModal({ open, onClose }: { open: boolean; onClose: () => voi
   const needsPin = mode === 'embedded' && !unlocked;
   const creating = needsPin && !hasPin;
 
-  const toValid  = isAddress(to);
+  const toValid  = onchain().isAddress(to);
   const amtValid = parseFloat(amount) > 0;
   const pinReady = !needsPin || (
     pin.length === 6 && (!creating || confirm.length === 6)
@@ -56,34 +55,15 @@ export function SendModal({ open, onClose }: { open: boolean; onClose: () => voi
       }
 
       // ── 2. send ──────────────────────────────────────────────────────
-      const value = parseEther(amount);
-      let hash: `0x${string}`;
-
-      if (mode === 'embedded') {
-        const account = getSigningAccount();
-        if (!account) throw new Error('Wallet still locked — try again');
-        const client = createWalletClient({ account, chain: baseSepolia, transport: http() });
-        hash = await client.sendTransaction({ to: to as `0x${string}`, value });
-      } else {
-        const eth = (window as any).ethereum;
-        if (!eth) throw new Error('No injected wallet found');
-        const client = createWalletClient({
-          account: address as `0x${string}`,
-          chain: baseSepolia,
-          transport: custom(eth),
-        });
-        hash = await client.sendTransaction({ to: to as `0x${string}`, value });
-      }
+      const hash = await onchain().send(address, to, parseEther(amount));
 
       toast.success(
         <span>
           Sent!{' '}
-          {EXPLORER && (
-            <a href={`${EXPLORER}/tx/${hash}`} target="_blank" rel="noopener noreferrer"
-              className="underline">
-              View tx ↗
-            </a>
-          )}
+          <a href={network.txUrl(hash)} target="_blank" rel="noopener noreferrer"
+            className="underline">
+            View tx ↗
+          </a>
         </span>,
       );
       handleClose();
@@ -108,14 +88,14 @@ export function SendModal({ open, onClose }: { open: boolean; onClose: () => voi
         <div className="mb-1 flex items-center justify-between">
           <h2 className="flex items-center gap-2 font-display text-lg font-bold text-steel">
             <Send className="h-4 w-4 text-primary" />
-            SEND ETH
+            SEND {network.symbol}
           </h2>
           <button onClick={handleClose} className="text-muted-foreground">
             <X className="h-4 w-4" />
           </button>
         </div>
         <p className="mb-4 text-xs text-muted-foreground">
-          Transfer ETH from your wallet to any address on Base Sepolia.
+          Transfer {network.symbol} from your wallet to any address on {network.label}.
         </p>
 
         {/* recipient */}
@@ -130,12 +110,12 @@ export function SendModal({ open, onClose }: { open: boolean; onClose: () => voi
           className="h-11 w-full rounded-lg border border-border bg-input px-3 font-mono text-sm outline-none focus:border-primary"
         />
         {to && !toValid && (
-          <p className="mt-1 text-[10px] text-destructive">Not a valid address</p>
+          <p className="mt-1 text-[10px] text-destructive">Not a valid {network.label} address</p>
         )}
 
         {/* amount */}
         <label className="mb-1.5 mt-3 block font-display text-[10px] tracking-widest text-muted-foreground">
-          AMOUNT (ETH)
+          AMOUNT ({network.symbol})
         </label>
         <input
           value={amount}

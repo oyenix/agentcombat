@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 /// @title SoloArena — stake escrow for live Agent Combat fights
 ///
 /// Flow:
-///   1. Player calls play(agentId, botId) with BOT attached. botId is a
+///   1. Player calls play(agentId, botId) with ETH attached. botId is a
 ///      pure reference — NOT validated against any registry; the real
 ///      opponent is the game server's live AI, so no house bots need to
 ///      be registered. agentId MUST be owned by msg.sender (checked

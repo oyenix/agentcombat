@@ -10,14 +10,38 @@ import {
   type ReactNode,
 } from 'react';
 import type { Address } from 'viem';
-import { baseSepolia, ensureChain, getWalletClient } from './chain';
+import { toast } from 'sonner';
+import { ensureChain, getWalletClient } from './chain';
 import { api } from './api';
-import { connectStarknet } from './starknet';
+import { forgetWallet, getNetwork, rememberWallet, walletRemembered } from './network';
+import {
+  connectStarknet, padAddress, reconnectStarknet, signStarknetMessage, starknetWallet,
+} from './starknet';
 import {
   clearSession, getSigningAccount, isUnlocked, loadSession, lock as lockKey,
-  openAuthPopup, saveSession, socialLogin, unlockWithPin, walletApi,
+  openAuthPopup, requestUnlock, saveSession, SessionEndedError, socialLogin, unlockWithPin,
+  walletApi, WalletLockedError,
   type SocialProvider, type WalletSession,
 } from './embedded-wallet';
+
+const isStarknet = () => getNetwork().id === 'starknet';
+
+/** The session's address on the current network. */
+async function sessionAddress(s: WalletSession): Promise<Address> {
+  if (!isStarknet()) return s.address as Address;
+  let addr = s.starknet_address;
+  if (!addr) {   // signed in before the app kept Starknet addresses
+    addr = (await walletApi.addresses(s.token)).starknet;
+    if (!addr) throw new Error('Your account has no Starknet wallet yet');
+    saveSession({ ...s, starknet_address: addr });
+  }
+  return padAddress(addr) as Address;
+}
+
+/** Ask the app shell to open the sign-in sheet (Google or own wallet). */
+export function requestSignIn(): void {
+  window.dispatchEvent(new CustomEvent('agent-arena:sign-in'));
+}
 
 export type WalletMode = 'none' | 'embedded' | 'external';
 
@@ -33,10 +57,12 @@ interface WalletContextValue {
   hasPin: boolean;
   session: WalletSession | null;
 
-  connect: () => Promise<void>;              // external wallet
+  /** external wallet for the current network; false if it didn't connect */
+  connect: () => Promise<boolean>;
   connectSocial: (p: SocialProvider) => Promise<void>;
   disconnect: () => void;
-  signMessage: (message: string) => Promise<`0x${string}`>;
+  /** the string the API expects as `signature` on this network */
+  signMessage: (message: string) => Promise<string>;
 
   /** Unlock the embedded key. Resolves true if the wallet can now sign. */
   unlock: (pin: string) => Promise<void>;
@@ -55,33 +81,57 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [hasPin, setHasPin] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
 
-  // Restore an embedded session on load. The JWT lasts 30 days, so a player
-  // who signed in with Google yesterday is still signed in — they only have
-  // to re-enter their PIN, because the key itself is memory-only by design.
+  const setExternal = useCallback((addr: string) => {
+    clearSession(); // one wallet at a time: a leftover session would do the signing
+    setAddress(addr as Address);
+    setMode('external');
+    rememberWallet(getNetwork().id);
+    api.upsertUser(addr).catch(() => {});
+  }, []);
+
+  // Reconnect the wallet used last time on this network, without a prompt.
+  useEffect(() => {
+    if (!walletRemembered(getNetwork().id) || loadSession()) return;
+    const restore = isStarknet()
+      ? reconnectStarknet()
+      : (window as any).ethereum?.request({ method: 'eth_accounts' })
+        .then((a: string[]) => a[0] ?? '');
+    Promise.resolve(restore)
+      .then((addr) => { if (addr && !loadSession()) setExternal(addr); })
+      .catch(() => {});
+  }, [setExternal]);
+
+  const disconnect = useCallback(() => {
+    clearSession();
+    forgetWallet(getNetwork().id);
+    setAddress('');
+    setSession(null);
+    setMode('none');
+    setHasPin(false);
+    setUnlocked(false);
+  }, []);
+
+  // Restore an embedded session on load. A player whose session hasn't
+  // expired is still signed in, on either network — they only have to
+  // re-enter their PIN, because the key itself is memory-only by design.
   useEffect(() => {
     const s = loadSession();
     if (!s) return;
-    setSession(s);
-    setAddress(s.address as Address);
-    setMode('embedded');
-    setUnlocked(isUnlocked());
-    walletApi.me(s.token)
-      .then((me) => setHasPin(me.has_pin))
-      .catch(() => { /* token expired — handled on first authed call */ });
-    api.upsertUser(s.address).catch(() => {});
-  }, []);
-
-  // Starknet selected: show that wallet's address (runs after session restore).
-  useEffect(() => {
-    if (localStorage.getItem('network') !== 'starknet') return;
-    connectStarknet()
-      .then((a) => {
-        setAddress(a as Address);
-        setMode('external');
-        api.upsertUser(a).catch(() => {});
-      })
-      .catch(() => {});
-  }, []);
+    (async () => {
+      const addr = await sessionAddress(s);
+      setSession(loadSession());
+      setAddress(addr);
+      setMode('embedded');
+      setUnlocked(isUnlocked());
+      api.upsertUser(addr).catch(() => {});
+      setHasPin((await walletApi.me(s.token)).has_pin);
+    })().catch((e) => {
+      if (e instanceof SessionEndedError) {
+        disconnect();
+        toast.error('You were signed out — sign in again to keep playing');
+      } // anything else is the wallet service being unreachable: stay signed in
+    });
+  }, [disconnect]);
 
   const refreshAccount = useCallback(async () => {
     const s = loadSession();
@@ -94,22 +144,27 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   // ---------------------------------------------------------- external
   const connect = useCallback(async () => {
-    const client = getWalletClient();
-    if (!client) {
-      alert('No wallet found — install MetaMask, or sign in with Google instead.');
-      return;
-    }
     setConnecting(true);
     try {
+      if (isStarknet()) {
+        setExternal(await connectStarknet());
+        return true;
+      }
+      const client = getWalletClient();
+      if (!client) {
+        throw new Error('No wallet found — install MetaMask, or sign in with Google instead.');
+      }
       await ensureChain();
       const [addr] = await client.requestAddresses();
-      setAddress(addr);
-      setMode('external');
-      api.upsertUser(addr).catch(() => {});
+      setExternal(addr);
+      return true;
+    } catch (e: any) {
+      toast.error(e?.shortMessage ?? e?.message ?? 'Could not connect');
+      return false;
     } finally {
       setConnecting(false);
     }
-  }, []);
+  }, [setExternal]);
 
   // ---------------------------------------------------------- embedded
   const connectSocial = useCallback(async (provider: SocialProvider) => {
@@ -119,10 +174,11 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setConnecting(true);
     try {
       const s = await socialLogin(provider, popup);
-      setSession(s);
-      setAddress(s.address as Address);
+      const addr = await sessionAddress(s);
+      setSession(loadSession());
+      setAddress(addr);
       setMode('embedded');
-      api.upsertUser(s.address).catch(() => {});
+      api.upsertUser(addr).catch(() => {});
       try {
         const me = await walletApi.me(s.token);
         setHasPin(me.has_pin);
@@ -135,7 +191,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const unlock = useCallback(async (pin: string) => {
     const s = loadSession();
     if (!s) throw new Error('Not signed in');
-    await unlockWithPin(s.token, pin, baseSepolia.id);
+    await unlockWithPin(s.token, pin);
     setUnlocked(true);
   }, []);
 
@@ -151,19 +207,18 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setHasPin(true);
   }, []);
 
-  const disconnect = useCallback(() => {
-    clearSession();
-    setAddress('');
-    setSession(null);
-    setMode('none');
-    setHasPin(false);
-    setUnlocked(false);
-  }, []);
-
   const signMessage = useCallback(
     async (message: string) => {
+      if (isStarknet()) {
+        if (!address) throw new Error('Wallet not connected');
+        return signStarknetMessage(address, message);
+      }
       const local = getSigningAccount();
       if (local) return local.signMessage({ message });
+      if (loadSession()) {
+        requestUnlock();
+        throw new WalletLockedError();
+      }
       const client = getWalletClient();
       if (!client || !address) throw new Error('Wallet not connected');
       return client.signMessage({ account: address as Address, message });
@@ -174,11 +229,16 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   // Follow account changes in an injected wallet (external mode only).
   useEffect(() => {
     if (mode !== 'external') return;
-    const eth = (window as any).ethereum;
-    if (!eth?.on) return;
-    const onAccounts = (accts: string[]) => setAddress((accts[0] as Address) ?? '');
-    eth.on('accountsChanged', onAccounts);
-    return () => eth.removeListener?.('accountsChanged', onAccounts);
+    const starknet = isStarknet();
+    const provider = starknet ? starknetWallet() : (window as any).ethereum;
+    if (!provider?.on) return;
+    const onAccounts = (accts?: string[]) => {
+      const next = accts?.[0] ?? '';
+      setAddress((next && starknet ? padAddress(next) : next) as Address | '');
+    };
+    provider.on('accountsChanged', onAccounts);
+    return () => (provider.removeListener ?? provider.off)
+      ?.call(provider, 'accountsChanged', onAccounts);
   }, [mode]);
 
   const value = useMemo<WalletContextValue>(() => ({

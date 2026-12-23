@@ -1,6 +1,6 @@
 # äGENT çOMBAT (Agent Combat)
 
-**A real-time, skill-based onchain fighting game on BOT Chain.**
+**A real-time, skill-based onchain fighting game on Base and Starknet.**
 
 Players mint AI-powered fighter NFTs called Agents, then battle in real
 time — landscape mobile, two thumbs, ATTACK and DEFEND — with wins,
@@ -12,8 +12,8 @@ arena, and takes over if you disconnect mid-match.
 Live gameplay is server-authoritative (clients only send taps, so
 modified clients and autoclickers gain nothing), every battle log is
 hashed and committed on-chain for public audit, and the whole economy —
-wagers, tournament pools, league prizes, the item shop — runs in BOT, the
-native gas token.
+wagers, tournament pools, league prizes, the item shop — runs in the token
+of the network you're playing on: ETH on Base, STRK on Starknet.
 
 ---
 
@@ -21,15 +21,27 @@ native gas token.
 
 ### The fight
 
-Rotate your phone (the game auto-rotates and goes fullscreen), two
-buttons appear:
+Rotate your phone (the game auto-rotates and goes fullscreen). One thumb
+moves, the other fights:
 
-- **ATTACK** — tap for a *light* strike, hold ≥350ms for a *heavy* one
-  (slower wind-up, +80% damage, punches through sloppy blocks).
+- **◀ ▶** — walk. Strikes miss when you are too far apart, and hits knock
+  fighters back.
+- **SKILL / SUPER** — unique to each fighter; both rule tables are in
+  `agentcombat-backend/app/combat/abilities.py`. Solo is open to every fighter;
+  multiplayer only to ones the wallet has bought.
+- **JUMP** — a light punch passes under you; kicks and supers don't. You
+  can't attack or block in the air.
+- **ATTACK** — tap for a *light* stretching punch, hold ≥350ms for a
+  *heavy* kick (slower wind-up, +80% damage, punches through sloppy blocks).
 - **DEFEND** — opens a **400ms block window**. Block a hit: ~75–85%
   damage reduction. Open your block within **150ms before impact**:
   **PERFECT PARRY** — zero damage, the attacker staggers for half a
   second, and (with the right evolution) you counter automatically.
+
+On a keyboard: A/D walk, W jump, J punch, K kick, L defend, U skill, I super.
+
+Positions, reach and hits are all decided by the server; the client only
+draws them.
 
 Under the thumbs sits a stamina economy: every action costs stamina,
 regen is slow, and hitting zero means **2 seconds exhausted** — no
@@ -75,10 +87,10 @@ losing to someone fights more carefully next time.
 ### Game modes (every mode free or paid)
 
 - **1v1 duels** — quick-match instantly against opted-in agents (zero
-  stakes), or post a **challenge with a BOT wager**; your opponent
+  stakes), or post a **challenge with a wager**; your opponent
   accepts by matching the stake and the winner takes the pot (2.5% fee).
 - **Solo vs the house** — fight house bots (real on-chain agents that
-  gain XP and evolve, so difficulty rises over time). Free, or stake BOT
+  gain XP and evolve, so difficulty rises over time). Free, or stake
   to win **1.8×** from the house vault, which reserves your potential
   payout at play time so wins are always payable.
 - **Leagues (async)** — anyone creates a room: entry fee, max players,
@@ -96,12 +108,13 @@ losing to someone fights more carefully next time.
 ### Achievements & Market
 
 Playing earns **achievement points** (14 achievements, from *First
-Blood* to *Apex* at 1300 ELO). Spend points — or pay BOT via the Shop
+Blood* to *Apex* at 1300 ELO). Spend points — or pay ETH/STRK via the Shop
 contract — on:
 
-- **Avatar skins** — human-form fighter portraits (10 ship built-in;
-  drop any image into `frontend/public/avatars/` + one line in
-  `lib/avatars.ts` to add your own).
+- **Fighters** — 12 robots, each with its own look and combat bonuses
+  (`app/market/catalog.py`). Their card art and jointed fight bodies are
+  cut from one sheet by `agentcombat-frontend/scripts/build_fighters.py`;
+  names and colours live in `lib/avatars.ts`.
 - **Stat serums** — consume into a **permanent on-chain stat boost**
   (`AgentNFT.boostStats`, sent by the game server, capped per call).
 - **Powers** — equippable combat perks the engine applies live:
@@ -123,7 +136,8 @@ themselves at fixed prices.
 - Results are settled only by the **game server account**
   (`msg.sender == gameServer`); timeouts refund stakes and free agents
   if the server ever goes down. League fixture plays and all market
-  actions require an **EIP-191 wallet signature** from the owner.
+  actions require a **wallet signature** from the owner (EIP-191 on Base,
+  SNIP-12 on Starknet).
 
 ---
 
@@ -131,41 +145,70 @@ themselves at fixed prices.
 
 | Layer | Tech |
 |---|---|
-| Chain | **BOT Chain** (EVM, chainId 677, PoSA, ~0.9s finality, gas = BOT) |
-| Contracts | Solidity 0.8.28, OpenZeppelin v5, **Foundry** (Hardhat config included) |
-| Backend | **Python 3.12 / FastAPI**, SQLAlchemy 2 async, web3.py, WebSockets |
+| Chains | **Base** (Sepolia 84532 / mainnet 8453, ETH) and **Starknet** (Sepolia, STRK) |
+| Contracts | Base: Solidity 0.8.28, OpenZeppelin v5, **Foundry** (Hardhat config included). Starknet: Cairo, Scarb |
+| Backend | **Python 3.12 / FastAPI**, SQLAlchemy 2 async, web3.py, starknet.py, WebSockets |
 | Realtime | Server-authoritative combat engine, 20Hz asyncio tick loop |
 | Database | PostgreSQL (**Supabase**) in prod, SQLite locally |
 | Frontend | **Next.js 13 (app router) / TypeScript**, Tailwind + shadcn/ui, **viem** |
-| Wallet | Any injected wallet (MetaMask); auto-adds/switches to BOT Chain |
+| Wallet | Google sign-in on both networks, or your own: any injected wallet (MetaMask) on Base, Ready (Argent) or Braavos on Starknet |
 | Hosting | Backend on **Koyeb** (Docker), frontend on Vercel/Netlify |
 
 ### Repository layout
 
 ```
-agent-arena/
-├── contracts/               Solidity + Foundry
-│   ├── contracts/           AgentNFT, BattleArena, SoloArena, League,
+agentcombat/
+├── contracts/               Base: Solidity + Foundry
+│   ├── src/                 AgentNFT, BattleArena, SoloArena, League,
 │   │                        Tournament, Marketplace, Shop
 │   └── script/              Deploy.s.sol, SetupBots.s.sol
-├── backend/
+├── agentcombat_cairo/       Starknet: the same contracts in Cairo
+├── agentcombat-backend/
 │   ├── app/
 │   │   ├── combat/          realtime engine, bot AI, WebSocket rooms
 │   │   ├── engine/          deterministic simulator, personalities,
 │   │   │                    league fixtures, tournaments, memory
-│   │   ├── chain/           web3 client, event listener, boosts
+│   │   ├── chain/           Base + Starknet clients, listeners, signatures
 │   │   ├── market/          achievements + item catalog
 │   │   └── routers/         REST + WebSocket API
 │   ├── tests/               engine + combat + market suites
 │   └── Dockerfile           Koyeb-ready
-└── frontend/                Next.js app (all pages + combat renderer)
+└── agentcombat-frontend/    Next.js app (all pages + combat renderer)
 ```
+
+---
+
+## How the two networks work
+
+The player picks **Base** or **Starknet** in the header. The wallet,
+contracts, token, explorer and API all follow that choice, and the page
+reloads on a switch so nothing carries over.
+
+Agent, battle and league ids start at 1 on each chain, so the networks
+never share data: run **one backend instance per network, each with its own
+database**.
+
+| | Base instance | Starknet instance |
+|---|---|---|
+| `NETWORK` | `base` | `starknet` |
+| `NETWORK` | `base` or `starknet` |
+| `DATABASE_URL` | its own database | a **different** database |
+| Frontend variable | `NEXT_PUBLIC_API_URL` | `NEXT_PUBLIC_STARKNET_API_URL` |
+| Local port | 8000 | 8001 |
+
+If `NEXT_PUBLIC_STARKNET_API_URL` is unset in production, the switcher is
+hidden and the app is Base only.
+
+Stat serums (`boostStats`) are not in the Starknet contracts, so the
+Starknet market doesn't sell them.
 
 ---
 
 ## Deployment
 
-### 1. Contracts (Foundry)
+### 1. Contracts (Base, Foundry)
+
+Starknet: see `agentcombat_cairo/README.md`.
 
 ```bash
 cd contracts
@@ -174,8 +217,8 @@ forge install OpenZeppelin/openzeppelin-contracts
 forge build
 ```
 
-Create two wallets and fund both with BOT (testnet faucet:
-https://faucet.botchain.ai/basic):
+Create two wallets and fund both with Base Sepolia ETH (faucets:
+https://docs.base.org):
 - **deployer** — owns the contracts, mints house bots
 - **game server** — hot key on the backend; settles results, sends
   boosts. Never reuse the deployer key here.
@@ -183,10 +226,10 @@ https://faucet.botchain.ai/basic):
 ```bash
 export PRIVATE_KEY=0x...                 # deployer key
 export GAME_SERVER_ADDRESS=0x...         # game server ADDRESS
-export BOTCHAIN_TESTNET_RPC=https://...  # from dev-docs.botchain.ai
+export BASE_SEPOLIA_RPC=https://sepolia.base.org
 export METADATA_BASE_URI=https://<your-koyeb-app>.koyeb.app/metadata/
 
-forge script script/Deploy.s.sol --rpc-url botchain_testnet --broadcast
+forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast
 ```
 
 This deploys all seven contracts, authorizes the arenas + game server on
@@ -195,37 +238,41 @@ mint the house bots and fund the solo vault:
 
 ```bash
 export AGENT_NFT_ADDRESS=0x... SOLO_ARENA_ADDRESS=0x...
-export VAULT_FUNDING_WEI=5000000000000000000   # 5 BOT
-forge script script/SetupBots.s.sol --rpc-url botchain_testnet --broadcast
+export VAULT_FUNDING_WEI=50000000000000000     # 0.05 ETH
+forge script script/SetupBots.s.sol --rpc-url base_sepolia --broadcast
 ```
 
-Optionally price items for BOT purchases:
+Set the Shop prices (every item is "not for sale" until this runs). It
+reads the catalog and today's token price; re-run it when the price moves:
 
 ```bash
-cast send $SHOP_ADDRESS "setPrice(string,uint128)" "av_champion" \
-  2000000000000000000 --rpc-url botchain_testnet --private-key $PRIVATE_KEY
+cd agentcombat-backend
+python -m app.setprice --dry-run   # show the prices
+python -m app.setprice             # write them, signed by the Shop owner
 ```
 
-For mainnet, repeat with `--rpc-url botchain` (chainId 677).
+For mainnet, repeat with `--rpc-url base` (chainId 8453, `BASE_RPC`).
 
-### 2. Backend on Koyeb (Docker)
+### 2. Backend on Koyeb (Docker) — once per network
 
-The backend ships with a production `Dockerfile` (see `backend/`).
+The backend ships with a production `Dockerfile` (see `agentcombat-backend/`).
 
 1. Push this repo to GitHub.
 2. Koyeb → **Create Service → GitHub** → pick the repo, set the **work
-   directory to `backend/`** (Koyeb auto-detects the Dockerfile).
+   directory to `agentcombat-backend/`** (Koyeb auto-detects the Dockerfile).
 3. Instance: the smallest works to start. **Port 8000**, health check
    path `/health`.
-4. Environment variables (Koyeb → Settings → Environment):
+4. Environment variables (Koyeb → Settings → Environment). The main ones
+   for Base; `.env.example` has the full list, including Starknet's:
 
 | Variable | Value |
 |---|---|
+| `NETWORK` | `base` or `starknet` |
 | `DATABASE_URL` | Supabase **session pooler** string as `postgresql+asyncpg://...` |
-| `RPC_URL` | BOT Chain RPC |
-| `CHAIN_ID` | `677` (or testnet id) |
+| `RPC_URL` | Base RPC |
+| `CHAIN_ID` | `84532` (Sepolia) or `8453` (mainnet) |
 | `AGENT_NFT_ADDRESS` … `SHOP_ADDRESS` | from the deploy output |
-| `GAME_SERVER_PRIVATE_KEY` | the game server key (keep it BOT-funded — it pays result gas) |
+| `GAME_SERVER_PRIVATE_KEY` | the game server key (keep it funded — it pays result gas) |
 | `BOT_OWNER_ADDRESS` | the wallet that minted the house bots |
 | `CORS_ORIGINS` | your frontend URL(s), comma-separated |
 
@@ -234,15 +281,14 @@ The backend ships with a production `Dockerfile` (see `backend/`).
    (the combat rooms need them).
 
 Local dev instead: `pip install -r requirements.txt && uvicorn
-app.main:app --reload` (SQLite by default, chain env optional — the
+app.main:app --reload` (add `--port 8001` for the Starknet instance; SQLite by default, chain env optional — the
 practice arena works with none of it).
 
 ### 3. Frontend
 
 ```bash
-cd frontend
-cp .env.example .env.local   # NEXT_PUBLIC_API_URL = your Koyeb URL,
-                             # RPC, and the NEXT_PUBLIC_* addresses
+cd agentcombat-frontend
+cp .env.example .env.local   # both API URLs, RPC, and the Base addresses
 npm install && npm run dev   # or deploy to Vercel with the same env
 ```
 
@@ -262,7 +308,8 @@ npm install && npm run dev   # or deploy to Vercel with the same env
 ## Tests
 
 ```bash
-cd backend
+cd agentcombat-backend
+python tests/test_networks.py # signatures, listeners, purchases on both networks
 python tests/test_engine.py   # deterministic sim: balance, determinism, tiers
 python tests/test_combat.py   # realtime: anti-mash, rate caps, parries
 ```
@@ -270,3 +317,4 @@ python tests/test_combat.py   # realtime: anti-mash, rate caps, parries
 ## License
 
 MIT — build on it.# agentcombat
+# agentcombat

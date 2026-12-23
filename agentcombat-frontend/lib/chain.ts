@@ -3,11 +3,20 @@ import {
   createWalletClient,
   custom,
   http,
+  type Chain,
 } from 'viem';
-import { baseSepolia } from 'viem/chains';
+import { base, baseSepolia } from 'viem/chains';
 import { getSigningAccount } from './embedded-wallet';
 
-export { baseSepolia };
+/** Base env is only trusted when it names a Base chain. Settings left over
+ *  from another chain must not point real transactions at its addresses. */
+const envChainId = Number(process.env.NEXT_PUBLIC_CHAIN_ID || baseSepolia.id);
+export const baseEnvValid = envChainId === base.id || envChainId === baseSepolia.id;
+
+export const chain: Chain = envChainId === base.id ? base : baseSepolia;
+
+const RPC_URL =
+  (baseEnvValid && process.env.NEXT_PUBLIC_RPC_URL) || chain.rpcUrls.default.http[0];
 
 let _publicClient: ReturnType<typeof createPublicClient> | null = null;
 
@@ -15,10 +24,8 @@ let _publicClient: ReturnType<typeof createPublicClient> | null = null;
 export function getPublicClient() {
   if (!_publicClient) {
     _publicClient = createPublicClient({
-      chain: baseSepolia,
-      transport: http(
-        process.env.NEXT_PUBLIC_RPC_URL || 'https://sepolia.base.org',
-      ),
+      chain,
+      transport: http(RPC_URL),
     });
   }
   return _publicClient;
@@ -38,26 +45,26 @@ export function getWalletClient() {
   if (local) {
     return createWalletClient({
       account: local,
-      chain: baseSepolia,
-      transport: http(process.env.NEXT_PUBLIC_RPC_URL || 'https://sepolia.base.org'),
+      chain,
+      transport: http(RPC_URL),
     });
   }
   if (typeof window === 'undefined' || !(window as any).ethereum) return null;
   return createWalletClient({
-    chain: baseSepolia,
+    chain,
     transport: custom((window as any).ethereum),
   });
 }
 
-/** Prompt the wallet to add/switch to Base Sepolia. */
+/** Prompt the wallet to add/switch to Base. */
 export async function ensureChain(): Promise<void> {
-  // Embedded wallets are pinned to baseSepolia by construction — there is no
+  // Embedded wallets are pinned to Base by construction — there is no
   // provider to switch, and calling into an unrelated injected wallet here
   // would pop MetaMask at a player who deliberately chose Google sign-in.
   if (getSigningAccount()) return;
   const eth = (window as any).ethereum;
   if (!eth) return;
-  const hex = `0x${baseSepolia.id.toString(16)}`;
+  const hex = `0x${chain.id.toString(16)}`;
   try {
     await eth.request({
       method: 'wallet_switchEthereumChain',
@@ -70,10 +77,10 @@ export async function ensureChain(): Promise<void> {
         params: [
           {
             chainId: hex,
-            chainName: baseSepolia.name,
-            nativeCurrency: baseSepolia.nativeCurrency,
-            rpcUrls: baseSepolia.rpcUrls.default.http,
-            blockExplorerUrls: [baseSepolia.blockExplorers.default.url],
+            chainName: chain.name,
+            nativeCurrency: chain.nativeCurrency,
+            rpcUrls: chain.rpcUrls.default.http,
+            blockExplorerUrls: [chain.blockExplorers!.default.url],
           },
         ],
       });

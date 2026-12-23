@@ -11,7 +11,7 @@ interface IAgentNFT {
 
 /// @title BattleArena v2 — consent, wagers, and verified results
 /// @notice Two ways to fight:
-///         1. challenge/accept — optional BOT stake, winner takes the pot
+///         1. challenge/accept — optional ETH stake, winner takes the pot
 ///            minus protocol fee. Seed is fixed at ACCEPT so neither player
 ///            nor backend can pre-compute the outcome before committing.
 ///         2. quickMatch — zero stakes, instant, but the target agent's
@@ -36,7 +36,7 @@ contract BattleArena is Ownable, ReentrancyGuard {
         uint256 agentB;      // target agent
         address playerA;
         address playerB;
-        uint128 stake;       // per side, in wei of BOT (0 = friendly)
+        uint128 stake;       // per side, in wei (0 = friendly)
         uint256 seed;        // fixed at accept / quickMatch
         uint64 createdAt;    // set at accept (Pending) for timeout math
         BattleStatus status;

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useWallet } from '@/lib/wallet';
+import { requestSignIn, useWallet } from '@/lib/wallet';
 import { api } from '@/lib/api';
 import type { Agent, BattleLog, MatchmakingEntry } from '@/lib/types';
 import { LESSONS } from '@/components/game/tutorial';
@@ -24,7 +24,7 @@ import { toast } from 'sonner';
  *    answers a different question: "would this agent beat that one?"
  */
 export function TrainingView() {
-  const { address, connected, connect } = useWallet();
+  const { address, connected } = useWallet();
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
   const [selected, setSelected] = useState<Agent | null>(null);
   const [opponents, setOpponents] = useState<MatchmakingEntry[]>([]);
@@ -129,7 +129,7 @@ export function TrainingView() {
         {!connected ? (
           <div className="mt-4 flex flex-col items-center gap-4 rounded-xl border border-border bg-card/40 py-12">
             <p className="text-sm text-muted-foreground">Connect your wallet to spar with your agents.</p>
-            <Button onClick={connect} className="font-display tracking-wider">CONNECT WALLET</Button>
+            <Button onClick={requestSignIn} className="font-display tracking-wider">CONNECT WALLET</Button>
           </div>
         ) : (
           <>

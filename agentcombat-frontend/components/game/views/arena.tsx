@@ -4,12 +4,10 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { parseEther } from 'viem';
-import { useWallet } from '@/lib/wallet';
+import { requestSignIn, useWallet } from '@/lib/wallet';
 import { api } from '@/lib/api';
-import { writeContract, eventArgs } from '@/lib/tx';
-import { starknetActions, eventId } from '@/lib/starknet-actions';
-import { STARKNET_CONTRACTS } from '@/lib/starknet';
-import { ADDRESSES, BATTLE_ARENA_ABI } from '@/lib/contracts';
+import { onchain } from '@/lib/actions';
+import { useNetwork } from '@/lib/network';
 import type { Agent, MatchmakingEntry } from '@/lib/types';
 import { AgentCard } from '@/components/game/agent-card';
 import { Button } from '@/components/ui/button';
@@ -20,7 +18,8 @@ import { Swords, Zap, Loader2, Radio } from 'lucide-react';
 import { toast } from 'sonner';
 
 export function ArenaView() {
-  const { address, connected, connect } = useWallet();
+  const { address, connected } = useWallet();
+  const { symbol } = useNetwork();
   const router = useRouter();
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
   const [selected, setSelected] = useState<Agent | null>(null);
@@ -44,23 +43,10 @@ export function ArenaView() {
     if (!selected) return;
     setBusy(`quick-${targetId}`);
     try {
-      if (localStorage.getItem('network') === 'starknet') {
-        const hash = await starknetActions.quickMatch(BigInt(selected.token_id), BigInt(targetId));
-        const id = await eventId(hash, STARKNET_CONTRACTS.battleArena, 'QuickMatchStarted');
-        router.push(`/battle?id=${id}`);
-        return;
-      }
-      const receipt = await writeContract({
-        address: ADDRESSES.battleArena,
-        abi: BATTLE_ARENA_ABI as any,
-        functionName: 'quickMatch',
-        args: [BigInt(selected.token_id), BigInt(targetId)],
-        account: address as `0x${string}`,
-      });
-      const ev = eventArgs<{ battleId: bigint }>(receipt, BATTLE_ARENA_ABI as any, 'QuickMatchStarted');
-      if (ev) router.push(`/battle?id=${ev.battleId}`);
+      const id = await onchain().quickMatch(address, selected.token_id, targetId);
+      if (id !== null) router.push(`/battle?id=${id}`);
     } catch (e: any) {
-      toast.error(e?.shortMessage ?? 'Quick match failed — opponent may not have quick-match enabled');
+      toast.error(e?.shortMessage ?? e?.message ?? 'Quick match failed — opponent may not have quick-match enabled');
     } finally {
       setBusy(null);
     }
@@ -70,25 +56,11 @@ export function ArenaView() {
     if (!selected) return;
     setBusy(`challenge-${targetId}`);
     try {
-      if (localStorage.getItem('network') === 'starknet') {
-        const hash = await starknetActions.challenge(
-          BigInt(selected.token_id), BigInt(targetId), parseEther(stake || '0'));
-        const id = await eventId(hash, STARKNET_CONTRACTS.battleArena, 'ChallengeCreated');
-        toast.success(`Challenge #${id} posted`);
-        return;
-      }
-      const receipt = await writeContract({
-        address: ADDRESSES.battleArena,
-        abi: BATTLE_ARENA_ABI as any,
-        functionName: 'challenge',
-        args: [BigInt(selected.token_id), BigInt(targetId)],
-        value: parseEther(stake || '0'),
-        account: address as `0x${string}`,
-      });
-      const ev = eventArgs<{ battleId: bigint }>(receipt, BATTLE_ARENA_ABI as any, 'ChallengeCreated');
-      toast.success(`Challenge #${ev?.battleId ?? '?'} posted — share the ID; battle starts when they accept.`);
+      const id = await onchain().challenge(
+        address, selected.token_id, targetId, parseEther(stake || '0'));
+      toast.success(`Challenge #${id ?? '?'} posted — share the ID; battle starts when they accept.`);
     } catch (e: any) {
-      toast.error(e?.shortMessage ?? 'Challenge failed');
+      toast.error(e?.shortMessage ?? e?.message ?? 'Challenge failed');
     } finally {
       setBusy(null);
     }
@@ -97,23 +69,10 @@ export function ArenaView() {
   async function acceptChallenge() {
     setBusy('accept');
     try {
-      if (localStorage.getItem('network') === 'starknet') {
-        await starknetActions.accept(BigInt(acceptId), parseEther(acceptStake || '0'));
-        router.push(`/battle?id=${acceptId}`);
-        return;
-      }
-      const receipt = await writeContract({
-        address: ADDRESSES.battleArena,
-        abi: BATTLE_ARENA_ABI as any,
-        functionName: 'accept',
-        args: [BigInt(acceptId)],
-        value: parseEther(acceptStake || '0'),
-        account: address as `0x${string}`,
-      });
-      void receipt;
+      await onchain().accept(address, BigInt(acceptId), parseEther(acceptStake || '0'));
       router.push(`/battle?id=${acceptId}`);
     } catch (e: any) {
-      toast.error(e?.shortMessage ?? 'Accept failed — check the battle ID and stake');
+      toast.error(e?.shortMessage ?? e?.message ?? 'Accept failed — check the battle ID and stake');
     } finally {
       setBusy(null);
     }
@@ -122,21 +81,10 @@ export function ArenaView() {
   async function toggleQuickMatch(enabled: boolean) {
     if (!selected) return;
     try {
-      if (localStorage.getItem('network') === 'starknet') {
-        await starknetActions.setQuickMatch(BigInt(selected.token_id), enabled);
-        toast.success('Quick match updated');
-        return;
-      }
-      await writeContract({
-        address: ADDRESSES.battleArena,
-        abi: BATTLE_ARENA_ABI as any,
-        functionName: 'setQuickMatch',
-        args: [BigInt(selected.token_id), enabled],
-        account: address as `0x${string}`,
-      });
+      await onchain().setQuickMatch(address, selected.token_id, enabled);
       toast.success(enabled ? 'Quick match enabled — others can battle this agent instantly' : 'Quick match disabled');
     } catch (e: any) {
-      toast.error(e?.shortMessage ?? 'Failed');
+      toast.error(e?.shortMessage ?? e?.message ?? 'Failed');
     }
   }
 
@@ -144,7 +92,7 @@ export function ArenaView() {
     return (
       <div className="flex flex-col items-center gap-4 py-24">
         <p className="text-muted-foreground">Connect your wallet to enter the arena.</p>
-        <Button onClick={connect} className="font-display tracking-wider">CONNECT WALLET</Button>
+        <Button onClick={requestSignIn} className="font-display tracking-wider">CONNECT WALLET</Button>
       </div>
     );
   }
@@ -219,7 +167,7 @@ export function ArenaView() {
             <div className="flex items-center gap-2 text-sm">
               <span className="text-muted-foreground">Challenge stake</span>
               <Input value={stake} onChange={(e) => setStake(e.target.value)} className="h-8 w-24 bg-background/60 text-right" />
-              <span className="text-muted-foreground">ETH</span>
+              <span className="text-muted-foreground">{symbol}</span>
             </div>
           </div>
           <div className="space-y-2">
@@ -234,7 +182,7 @@ export function ArenaView() {
                     {busy === `quick-${o.token_id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <><Zap className="mr-1 h-3.5 w-3.5" /> Quick match</>}
                   </Button>
                   <Button size="sm" disabled={!!busy} onClick={() => challenge(o.token_id)}>
-                    {busy === `challenge-${o.token_id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <><Swords className="mr-1 h-3.5 w-3.5" /> Challenge{Number(stake) > 0 ? ` ${stake} ETH` : ''}</>}
+                    {busy === `challenge-${o.token_id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <><Swords className="mr-1 h-3.5 w-3.5" /> Challenge{Number(stake) > 0 ? ` ${stake} ${symbol}` : ''}</>}
                   </Button>
                 </div>
               </div>
@@ -252,7 +200,7 @@ export function ArenaView() {
             <Input value={acceptId} onChange={(e) => setAcceptId(e.target.value)} placeholder="42" className="w-28 bg-background/60" />
           </div>
           <div className="space-y-1">
-            <label className="text-xs uppercase tracking-wider text-muted-foreground">Matching stake (ETH)</label>
+            <label className="text-xs uppercase tracking-wider text-muted-foreground">Matching stake ({symbol})</label>
             <Input value={acceptStake} onChange={(e) => setAcceptStake(e.target.value)} placeholder="0" className="w-28 bg-background/60" />
           </div>
           <Button onClick={acceptChallenge} disabled={!acceptId || busy === 'accept'} className="font-display tracking-wider">

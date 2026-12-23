@@ -1,7 +1,8 @@
-# Agent Arena — Starknet / Cairo port
+# Agent Arena — Starknet contracts
 
 Cairo ports of the seven Solidity contracts (Scarb 2.9.2, OpenZeppelin Cairo 1.0.0).
-NOT yet compiled — run `scarb build` first and fix any compiler nits.
+Deployed on Starknet Sepolia; the addresses are in both
+`.env.example` files. `./deploy.sh` deploys a fresh set.
 
 | Solidity        | Cairo module            |
 |-----------------|-------------------------|
@@ -15,10 +16,10 @@ NOT yet compiled — run `scarb build` first and fix any compiler nits.
 | (shared helpers)| src/utils.cairo         |
 
 ## Key differences from the EVM version
-- **No native currency.** Starknet has no `msg.value`; "BOT" becomes an ERC20.
+- **No native currency.** Starknet has no `msg.value`; stakes and prices are in STRK, an ERC20.
   Every payable function now takes the amount as an argument and pulls it with
   `transfer_from`, so users must `approve` the contract first.
-  Constructors take a `bot_token` address.
+  Constructors take its address as `bot_token`.
 - **Owner is a constructor arg** (`owner`), since deploying via the UDC makes the UDC the caller.
 - **Constructor order:** AgentNFT(base_uri, owner); Marketplace(nft, bot_token, owner);
   Shop(bot_token, owner); BattleArena/League/Tournament/SoloArena(nft, bot_token, game_server, owner).

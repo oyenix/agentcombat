@@ -20,10 +20,13 @@ RECLAIM_AFTER = timedelta(hours=1)
 async def list_bots(db: AsyncSession = Depends(get_db)):
     """House bots, easiest to hardest — mint them from the bot wallet,
     then SoloArena.setBot(id, true). Free play: play(agent, bot) with 0
-    value; staked: send BOT, beat the bot, win 1.8x."""
-    owner = get_settings().bot_owner_address.lower()
+    value; staked: send ETH/STRK, beat the bot, win 1.8x."""
+    s = get_settings()
+    owner = s.bot_owner_address.lower()
     if not owner:
         return []
+    if s.is_starknet:
+        owner = f"0x{int(owner, 16):064x}"
     q = select(AgentCache).where(AgentCache.owner == owner)
     bots = (await db.execute(q)).scalars().all()
     bots.sort(key=lambda b: (b.level, b.attack + b.defense + b.speed + b.intelligence))
@@ -91,6 +94,37 @@ async def list_games(
     ]
 
 
+async def _starknet_payout_health() -> dict:
+    from ..chain.starknet_client import call, join_u256
+
+    s = get_settings()
+    problems: list[str] = []
+    gas = authorized = False
+    max_stake = 0
+    if not (s.starknet_server_address and s.starknet_server_private_key):
+        problems.append("Game server account is not configured")
+    else:
+        try:
+            server = int(s.starknet_server_address, 16)
+            gas = join_u256(await call(s.starknet_token, "balance_of", [server]), 0) > 0
+            authorized = (await call(s.starknet_solo_arena, "game_server"))[0] == server
+            max_stake = join_u256(await call(s.starknet_solo_arena, "max_stake"), 0)
+            if not gas:
+                problems.append("The game server wallet has no STRK for gas, so "
+                                "wins cannot be paid out on-chain.")
+            if not authorized:
+                problems.append("The game server wallet is not the one the contract trusts.")
+            if max_stake == 0:
+                problems.append("The prize pool is empty — new stakes will be rejected.")
+        except Exception as e:  # RPC down, wrong address, etc.
+            problems.append(f"Could not reach the chain: {str(e)[:150]}")
+    return {
+        "ok": not problems, "can_pay_gas": gas, "signer_authorized": authorized,
+        "house_funded": max_stake > 0, "max_stake_wei": str(max_stake),
+        "problems": problems,
+    }
+
+
 @router.get("/health")
 async def payout_health():
     """Is the staking system actually able to pay winners right now?
@@ -100,12 +134,14 @@ async def payout_health():
     silently never happens. The three things that break it are all
     readable from the chain, so the UI can warn *before* someone stakes.
     """
+    s = get_settings()
+    if s.is_starknet:
+        return await _starknet_payout_health()
+
     from eth_account import Account
-    from web3 import Web3
 
     from ..chain.client import get_contracts, get_w3
 
-    s = get_settings()
     out: dict = {
         "ok": False,
         "can_pay_gas": False,
@@ -131,7 +167,7 @@ async def payout_health():
         out["can_pay_gas"] = gas_balance > 0
         if gas_balance == 0:
             out["problems"].append(
-                "The game server wallet has no BOT for gas, so wins cannot be "
+                "The game server wallet has no ETH for gas, so wins cannot be "
                 "paid out on-chain."
             )
 

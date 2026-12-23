@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useWallet } from '@/lib/wallet';
+import { useNetwork } from '@/lib/network';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -28,6 +29,8 @@ function GoogleMark({ className }: { className?: string }) {
  */
 export function SignInSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { connectSocial, connect, connecting } = useWallet();
+  const network = useNetwork();
+  const starknet = network.id === 'starknet';
   const [busy, setBusy] = useState<string | null>(null);
 
   if (!open) return null;
@@ -44,9 +47,8 @@ export function SignInSheet({ open, onClose }: { open: boolean; onClose: () => v
 
   const external = async () => {
     setBusy('external');
-    try { await connect(); onClose(); }
-    catch (e: any) { toast.error(e?.message ?? 'Could not connect'); }
-    finally { setBusy(null); }
+    if (await connect()) onClose();
+    setBusy(null);
   };
 
   return (
@@ -59,8 +61,8 @@ export function SignInSheet({ open, onClose }: { open: boolean; onClose: () => v
           <button onClick={onClose} className="text-muted-foreground"><X className="h-4 w-4" /></button>
         </div>
         <p className="mb-4 text-xs text-muted-foreground">
-          Sign in and a wallet is created for you automatically — no extension, no
-          seed phrase to write down. You can fund it and export it any time.
+          Sign in and a wallet is created for you automatically, on Base and Starknet — no
+          extension, no seed phrase to write down. You can fund it and export it any time.
         </p>
 
         <Button onClick={google} disabled={!!busy || connecting}
@@ -81,7 +83,7 @@ export function SignInSheet({ open, onClose }: { open: boolean; onClose: () => v
           Use my own wallet
         </Button>
         <p className="mt-2 text-center text-[10px] text-muted-foreground">
-          MetaMask or any injected wallet on Base Sepolia
+          {starknet ? 'Ready (Argent) or Braavos' : 'MetaMask or any injected wallet'} on {network.label}
         </p>
       </div>
     </div>

@@ -8,16 +8,7 @@ libs = ["lib", "node_modules"]
 solc_version = "0.8.28"
 optimizer = true
 optimizer_runs = 200
-# SeedShop.s.sol reads script/shop-prices.json; forge sandboxes vm.readFile
-# to explicitly allowed paths, so without this it reverts "path ... is not
-# allowed to be accessed for read operations". Read-only, script dir only.
-fs_permissions = [{ access = "read", path = "./script" }]
 
 [rpc_endpoints]
-botchain = "${BOTCHAIN_RPC}"
-botchain_testnet = "${BOTCHAIN_TESTNET_RPC}"
-# `--rpc-url testnet` is what the deploy docs and muscle memory use. Without
-# an alias of that exact name forge falls back to treating "testnet" as a
-# literal path and fails with a confusing "No such file or directory".
-testnet = "${BOTCHAIN_TESTNET_RPC}"
-mainnet = "${BOTCHAIN_RPC}"
+base = "${BASE_RPC}"
+base_sepolia = "${BASE_SEPOLIA_RPC}"

@@ -5,7 +5,7 @@ import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-/// @title Marketplace — fixed-price listings for Agent NFTs, paid in BOT
+/// @title Marketplace — fixed-price listings for Agent NFTs, paid in ETH
 /// @notice Approval-based (no escrow): sellers keep custody until sale.
 ///         Ownership and approval are re-checked at purchase time.
 contract Marketplace is Ownable, ReentrancyGuard {

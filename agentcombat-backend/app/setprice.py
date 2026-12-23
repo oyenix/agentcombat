@@ -1,222 +1,106 @@
-"""Set prices on the Shop contract for all catalog items with point_price >= 1500.
+"""Set Shop prices for the whole catalog at the live token price.
 
-Env vars (from .env):
-    RPC_URL           RPC endpoint
-    HOP_ADDRESS       deployed Shop contract address  (mapped from SHOP_ADDRESS)
-    OWNER_PRIVATE_KEY private key of the Shop owner
-    CHAIN_ID          (optional, derived from RPC if absent)
+    python -m app.setprice --dry-run
+    python -m app.setprice
+
+Prices the shop of the network in NETWORK: ETH on Base, STRK on Starknet.
+Must be signed by the Shop owner:
+    Base      OWNER_PRIVATE_KEY
+    Starknet  STARKNET_OWNER_ADDRESS + STARKNET_OWNER_PRIVATE_KEY
+Shop prices are fixed amounts, so re-run this when the token price moves.
 """
 
-from __future__ import annotations
-
 import argparse
-import os
+import asyncio
 import sys
-import time
-from dataclasses import dataclass
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
+from pydantic_settings import BaseSettings
 
-from web3 import Web3
-from web3.middleware import ExtraDataToPOAMiddleware
+from .chain.token_price import get_token_price
+from .config import get_settings
+from .market.catalog import CATALOG, token_price_wei, usd_price
 
 
-# ── inline catalog (no relative imports needed) ──────────────────────────────
+class OwnerKeys(BaseSettings):
+    owner_private_key: str = ""
+    starknet_owner_address: str = ""
+    starknet_owner_private_key: str = ""
 
-@dataclass(frozen=True)
-class ItemDef:
-    id: str
-    kind: str
-    name: str
-    desc: str
-    point_price: int
-    boost: tuple | None = None
-    power: dict | None = None
+    model_config = {"env_file": ".env", "extra": "ignore"}
 
 
-CATALOG: list[ItemDef] = [
-    ItemDef("av_ronin",      "skin", "Ronin",          "Wandering blade in crimson",                              600),
-    ItemDef("av_guardian",   "skin", "Guardian",        "Tower-shield sentinel",                                   600),
-    ItemDef("av_striker",    "skin", "Striker",         "Bare-knuckle brawler",                                    600),
-    ItemDef("av_mystic",     "skin", "Mystic",          "Mind over muscle",                                        800),
-    ItemDef("av_captain",    "skin", "Captain",         "Decorated arena veteran",                                 800),
-    ItemDef("av_shadow",     "skin", "Shadow",          "Seen only when striking",                                1000),
-    ItemDef("av_valkyrie",   "skin", "Valkyrie",        "Spear of the north",                                     1000),
-    ItemDef("av_monk",       "skin", "Monk",            "A hundred parries a day",                                1000),
-    ItemDef("av_cyber",      "skin", "Cyber Duelist",   "Neon augmented fighter",                                 1200),
-    ItemDef("av_phantom",    "skin", "Phantom",         "Purple void ghost. Strikes from the abyss.",             1500),
-    ItemDef("av_berserker",  "skin", "Berserker",       "Blazing orange rage fighter. High-ATK playstyle.",       1500),
-    ItemDef("av_specter",    "skin", "Specter",         "Neon-green matrix hacker. High-INT tactical mind.",      1800),
-    ItemDef("av_tempest",    "skin", "Tempest",         "Cyan lightning elemental. Built for pure speed.",        1800),
-    ItemDef("av_ironclad",   "skin", "Ironclad",        "Silver/gunmetal tank. DEF-heavy and immovable.",         2000),
-    ItemDef("av_oracle",     "skin", "Oracle",          "Purple psychic seer. Sees your next move already.",      2000),
-    ItemDef("av_warlord",    "skin", "Warlord",         "Gold-trimmed armored commander. Prestige tournament feel.", 2000),
-    ItemDef("av_champion",   "skin", "Champion",        "Golden crown of the arena",                              2000),
-    ItemDef("av_ranger_red", "skin", "Red Ranger",      "Bold sentai front-liner. Aggressive and fearless.",      2500),
-    ItemDef("av_ranger_blue","skin", "Blue Ranger",     "Cool-headed sentai tactician. Calm under pressure.",     2500),
-    ItemDef("av_ranger_gold","skin", "Gold Ranger",     "Elite prestige variant. Reserved for tournament legends.", 4000),
-    ItemDef("av_blaze",      "skin", "Blaze",           "Red-hot flame hero. Burns brighter than the rest.",      3000),
-    ItemDef("av_nova",       "skin", "Nova",            "Cosmic energy warrior. Tactical and unstoppable.",       3500),
-    ItemDef("av_volt",       "skin", "Volt",            "Blue/yellow electric speedster. Lightning reflexes.",    3000),
-    ItemDef("av_titan",      "skin", "Titan",           "Hulking green tank. Immovable. Unbreakable.",            3500),
-    ItemDef("boost_str",     "boost","Strength Serum",  "+5 ATK on-chain",                                        800, boost=(5,0,0,0)),
-    ItemDef("boost_grit",    "boost","Grit Serum",      "+5 DEF on-chain",                                        800, boost=(0,5,0,0)),
-    ItemDef("boost_agility", "boost","Agility Serum",   "+5 SPD on-chain",                                        800, boost=(0,0,5,0)),
-    ItemDef("boost_mind",    "boost","Mind Serum",      "+5 INT on-chain",                                        800, boost=(0,0,0,5)),
-    ItemDef("boost_omni",    "boost","Omni Serum",      "+3 to every stat on-chain",                             2000, boost=(3,3,3,3)),
-    ItemDef("pw_second_wind","power","Second Wind",     "+20% stamina regen",                                    1000, power={"regen_mult": 1.2}),
-    ItemDef("pw_iron_guard", "power","Iron Guard",      "Blocks absorb 6% more",                                 1000, power={"block_bonus": 0.06}),
-    ItemDef("pw_focus_core", "power","Focus Core",      "Parry window +40ms",                                    1400, power={"parry_bonus_ms": 40}),
-]
-
-POINTS_PER_USD = 1000
-
-def usd_price(item: ItemDef) -> float:
-    return item.point_price / POINTS_PER_USD
-
-def bot_price_wei(item: ItemDef, bot_usd: float) -> int:
-    if bot_usd <= 0:
-        return 0
-    return int(round(usd_price(item) / bot_usd * 10**18))
+def _felt(text: str) -> int:
+    return int.from_bytes(text.encode(), "big")
 
 
-# ── ABI ───────────────────────────────────────────────────────────────────────
+def set_base(prices: dict[str, int]) -> None:
+    from eth_account import Account
 
-SHOP_ABI = [
-    {
-        "name": "setPrice",
-        "type": "function",
-        "stateMutability": "nonpayable",
-        "inputs": [
-            {"name": "itemId", "type": "string"},
-            {"name": "price",  "type": "uint128"},
-        ],
-        "outputs": [],
-    },
-    {
-        "name": "priceOf",
-        "type": "function",
-        "stateMutability": "view",
-        "inputs":  [{"name": "", "type": "string"}],
-        "outputs": [{"name": "", "type": "uint128"}],
-    },
-    {
-        "name": "owner",
-        "type": "function",
-        "stateMutability": "view",
-        "inputs":  [],
-        "outputs": [{"name": "", "type": "address"}],
-    },
-]
+    from .chain.client import get_w3
+
+    s, key = get_settings(), OwnerKeys().owner_private_key
+    w3 = get_w3()
+    if w3.eth.chain_id != s.chain_id:
+        sys.exit(f"RPC_URL is chain {w3.eth.chain_id}, CHAIN_ID is {s.chain_id}")
+    acct = Account.from_key(key)
+    shop = w3.eth.contract(address=w3.to_checksum_address(s.shop_address), abi=[
+        {"name": "setPrice", "type": "function", "stateMutability": "nonpayable",
+         "inputs": [{"name": "itemId", "type": "string"},
+                    {"name": "price", "type": "uint128"}], "outputs": []}])
+    nonce = w3.eth.get_transaction_count(acct.address)
+    for item_id, price in prices.items():
+        tx = shop.functions.setPrice(item_id, price).build_transaction(
+            {"from": acct.address, "nonce": nonce, "chainId": s.chain_id})
+        h = w3.eth.send_raw_transaction(acct.sign_transaction(tx).raw_transaction)
+        if w3.eth.wait_for_transaction_receipt(h)["status"] != 1:
+            sys.exit(f"{item_id}: setPrice reverted ({h.to_0x_hex()})")
+        nonce += 1
+        print(f"  {item_id} set")
 
 
-# ── main ──────────────────────────────────────────────────────────────────────
+async def set_starknet(prices: dict[str, int]) -> None:
+    from starknet_py.net.account.account import Account
+    from starknet_py.net.client_models import Call
+    from starknet_py.net.models import StarknetChainId
+    from starknet_py.net.signer.stark_curve_signer import KeyPair
 
-def main() -> None:
+    from .chain.starknet_client import client, selector, u256
+
+    keys, shop = OwnerKeys(), int(get_settings().starknet_shop, 16)
+    account = Account(
+        client=client(), address=keys.starknet_owner_address,
+        key_pair=KeyPair.from_private_key(int(keys.starknet_owner_private_key, 16)),
+        chain=StarknetChainId.SEPOLIA)
+    # Starknet accounts batch natively: one transaction for the whole catalog
+    tx = await account.execute_v3(auto_estimate=True, calls=[
+        Call(shop, selector("set_price"), [_felt(i), *u256(p)])
+        for i, p in prices.items()])
+    await client().wait_for_tx(tx.transaction_hash)
+    print(f"  {len(prices)} prices set in 0x{tx.transaction_hash:064x}")
+
+
+async def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dry-run",    action="store_true")
-    parser.add_argument("--only",       nargs="*", default=None)
-    parser.add_argument("--min-points", type=int,  default=1500)
-    parser.add_argument("--force",      action="store_true",
-                        help="re-set even if on-chain price already matches")
+    parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    rpc_url     = os.environ["RPC_URL"]
-    # env uses HOP_ADDRESS; fall back to SHOP_ADDRESS if someone renames it
-    shop_addr   = os.environ.get("HOP_ADDRESS") or os.environ["SHOP_ADDRESS"]
-    private_key = os.environ["OWNER_PRIVATE_KEY"]
+    s = get_settings()
+    usd = await get_token_price()
+    if usd <= 0:
+        sys.exit(f"No {s.token_symbol} price available — try again later.")
+    items = [i for i in CATALOG if not (s.is_starknet and i.kind == "boost")]
+    prices = {i.id: token_price_wei(i, usd) for i in items}
 
-    shop_address = Web3.to_checksum_address(shop_addr)
-
-    w3 = Web3(Web3.HTTPProvider(rpc_url))
-    w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
-
-    if not w3.is_connected():
-        sys.exit(f"Cannot connect to RPC: {rpc_url}")
-
-    account = w3.eth.account.from_key(private_key)
-    shop    = w3.eth.contract(address=shop_address, abi=SHOP_ABI)
-
-    onchain_owner = shop.functions.owner().call()
-    if onchain_owner.lower() != account.address.lower():
-        sys.exit(
-            f"Signer {account.address} != Shop owner {onchain_owner}.\n"
-            "setPrice will revert with OwnableUnauthorizedAccount."
-        )
-
-    from app.chain.eth_price import fetch_eth_usd
-    bot_usd = fetch_eth_usd()
-    print(f"ETH/USD  = {bot_usd}")
-    print(f"Chain ID = {w3.eth.chain_id}")
-    print(f"Signer   = {account.address}")
-    print(f"Shop     = {shop_address}\n")
-
-    # filter catalog
-    items = [i for i in CATALOG if i.point_price >= args.min_points]
-    if args.only:
-        items = [i for i in items if i.id in args.only]
-        missing = set(args.only) - {i.id for i in items}
-        if missing:
-            sys.exit(f"Unknown item id(s): {sorted(missing)}")
-
-    if not items:
-        sys.exit(f"No catalog items with point_price >= {args.min_points}.")
-
-    print(f"Items matching point_price >= {args.min_points}: {len(items)}/{len(CATALOG)}\n")
-
-    nonce   = w3.eth.get_transaction_count(account.address)
-    chain_id = w3.eth.chain_id
-    planned = []
-
-    for item in items:
-        target  = bot_price_wei(item, bot_usd)
-        current = shop.functions.priceOf(item.id).call()
-        if target == current and not args.force:
-            print(f"  = {item.id:<20} unchanged  ({current} wei)")
-            continue
-        planned.append((item, current, target))
-
-    if not planned:
-        print("\nNothing to update.")
-        return
-
-    print(f"\n{len(planned)} item(s) to update:")
-    for item, old, new in planned:
-        arrow = "NEW" if old == 0 else f"{old} ->"
-        print(f"  {item.id:<20} {arrow} {new} wei  (${usd_price(item):.2f})")
-
+    print(f"{s.network}: 1 {s.token_symbol} = ${usd}")
+    for i in items:
+        print(f"  {i.id:<16} ${usd_price(i):.2f}  {prices[i.id] / 1e18:.8f} {s.token_symbol}")
     if args.dry_run:
-        print("\n--dry-run: no transactions sent.")
         return
-
-    print()
-    ok = 0
-    for item, old, new in planned:
-        try:
-            tx = shop.functions.setPrice(item.id, new).build_transaction({
-                "from":     account.address,
-                "nonce":    nonce,
-                "chainId":  chain_id,
-                "gas":      80_000,
-                "gasPrice": w3.eth.gas_price,
-            })
-            signed  = account.sign_transaction(tx)
-            tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
-            print(f"  ✓ {item.id:<20} tx {tx_hash.hex()}")
-            nonce += 1
-            ok    += 1
-            time.sleep(0.2)
-        except Exception as exc:
-            print(f"  ✗ {item.id:<20} FAILED: {exc}")
-
-    print(f"\n{ok}/{len(planned)} setPrice txs submitted.")
-    if ok:
-        print("Confirm on-chain before assuming they're mined.")
+    if s.is_starknet:
+        await set_starknet(prices)
+    else:
+        await asyncio.to_thread(set_base, prices)
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

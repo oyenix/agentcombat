@@ -1,4 +1,3 @@
-import { NetworkSwitcher } from '@/components/game/network-switcher';
 import './globals.css';
 import type { Metadata } from 'next';
 import { Orbitron, Press_Start_2P, Rajdhani } from 'next/font/google';
@@ -29,11 +28,11 @@ export const metadata: Metadata = {
   metadataBase: new URL('https://www.agentcombat.xyz'),
   title: 'Agent Arena — AI-Powered Onchain Battle Game',
   description:
-    'Create, train, and battle autonomous AI-powered NFT agents on Base Sepolia. A Pokémon-style AI battle ecosystem where agents learn, evolve, and compete.',
+    'Create, train, and battle autonomous AI-powered NFT agents on Base and Starknet. A Pokémon-style AI battle ecosystem where agents learn, evolve, and compete.',
   openGraph: {
     title: 'Agent Arena',
     description:
-      'Create, train, and battle autonomous AI-powered NFT agents on Base Sepolia.',
+      'Create, train, and battle autonomous AI-powered NFT agents on Base and Starknet.',
   },
   // iOS home-screen install (Android reads these from manifest.ts instead)
   appleWebApp: {
@@ -66,7 +65,6 @@ export default function RootLayout({
         className={`${orbitron.variable} ${rajdhani.variable} ${pressStart.variable} font-body antialiased`}
       >
         <Providers>{children}</Providers>
-      <NetworkSwitcher />
       </body>
     </html>
   );

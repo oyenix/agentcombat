@@ -18,7 +18,7 @@ import {SoloArena} from "../src/SoloArena.sol";
 ///
 /// Run with the wallet you want as BOT_OWNER (max 5 agents per wallet):
 ///   source .env
-///   forge script script/SetupBots.s.sol:SetupBots --rpc-url testnet --broadcast
+///   forge script script/SetupBots.s.sol:SetupBots --rpc-url base_sepolia --broadcast
 contract SetupBots is Script {
     function run() external {
         uint256 pk = vm.envUint("PRIVATE_KEY"); // bot-owner wallet key

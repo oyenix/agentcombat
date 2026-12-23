@@ -4,13 +4,13 @@ pragma solidity ^0.8.28;
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-/// @title Shop — buy market items with BOT
+/// @title Shop — buy market items with ETH
 /// @notice Items themselves (skins, boosts, powers) are defined and granted
 ///         by the game backend; the chain's job here is payments. A purchase
 ///         emits ItemPurchased; the listener grants the item to the wallet.
 ///         Redemptions with earned points never touch this contract.
 contract Shop is Ownable, ReentrancyGuard {
-    mapping(string => uint128) public priceOf; // itemId => wei of BOT (0 = not for sale)
+    mapping(string => uint128) public priceOf; // itemId => wei (0 = not for sale)
 
     event ItemPriced(string itemId, uint128 price);
     event ItemPurchased(

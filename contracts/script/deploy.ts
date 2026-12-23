@@ -33,12 +33,17 @@ async function main() {
   await market.waitForDeployment();
   console.log("Marketplace:   ", await market.getAddress());
 
-  // Authorize every battle-recording contract on the NFT
+  const shop = await (await ethers.getContractFactory("Shop")).deploy();
+  await shop.waitForDeployment();
+  console.log("Shop:          ", await shop.getAddress());
+
+  // Authorize the battle-recording contracts, and the game server (stat boosts)
   for (const c of [arena, solo]) {
     await (await nft.setArena(await c.getAddress(), true)).wait();
   }
-  console.log("Arenas authorized (BattleArena, SoloArena)");
-  console.log("\nNext: mint house bots with nft.mintAgent(...), then solo.setBot(id, true), and solo.fundVault({value}) for staked play.");
+  await (await nft.setArena(gameServer, true)).wait();
+  console.log("Authorized: BattleArena, SoloArena, game server");
+  console.log("\nNext: mint house bots with nft.mintAgent(...), then solo.fundHouse({value}) so staked wins can be paid.");
 }
 
 main().catch((e) => { console.error(e); process.exitCode = 1; });

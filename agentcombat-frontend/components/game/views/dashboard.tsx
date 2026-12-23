@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useWallet } from '@/lib/wallet';
+import { requestSignIn, useWallet } from '@/lib/wallet';
 import { api } from '@/lib/api';
 import type { Agent } from '@/lib/types';
 import { AgentCard } from '@/components/game/agent-card';
@@ -13,7 +13,7 @@ import { Plus, Wallet, RefreshCw, Star, Flame } from 'lucide-react';
 import { toast } from 'sonner';
 
 export function DashboardView() {
-  const { address, connected, connect } = useWallet();
+  const { address, connected } = useWallet();
   const router = useRouter();
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [points, setPoints] = useState<number | null>(null);
@@ -57,7 +57,7 @@ export function DashboardView() {
       <div className="flex flex-col items-center justify-center gap-4 py-24 text-center">
         <Wallet className="h-10 w-10 text-muted-foreground" />
         <p className="text-muted-foreground">Connect your wallet to see your agents.</p>
-        <Button onClick={connect} className="font-display tracking-wider">CONNECT WALLET</Button>
+        <Button onClick={requestSignIn} className="font-display tracking-wider">CONNECT WALLET</Button>
       </div>
     );
   }

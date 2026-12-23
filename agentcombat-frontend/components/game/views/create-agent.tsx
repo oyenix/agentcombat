@@ -2,11 +2,10 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useWallet } from '@/lib/wallet';
+import { requestSignIn, useWallet } from '@/lib/wallet';
 import { api } from '@/lib/api';
-import { starknetActions } from '@/lib/starknet-actions';
-import { writeContract, eventArgs } from '@/lib/tx';
-import { ADDRESSES, AGENT_NFT_ABI } from '@/lib/contracts';
+import { onchain } from '@/lib/actions';
+import { useNetwork } from '@/lib/network';
 import { PERSONALITY_NAMES, type PersonalityId } from '@/lib/types';
 import { AgentAvatar } from '@/components/game/agent-avatar';
 import { Button } from '@/components/ui/button';
@@ -23,47 +22,27 @@ const PERSONALITY_INFO: Record<PersonalityId, { desc: string; bonus: string }> =
 };
 
 export function CreateAgentView() {
-  const { address, connected, connect } = useWallet();
+  const { address, connected } = useWallet();
+  const network = useNetwork();
   const router = useRouter();
   const [name, setName] = useState('');
   const [personality, setPersonality] = useState<PersonalityId>(0);
   const [minting, setMinting] = useState(false);
 
   async function mint() {
-    const onStarknet = localStorage.getItem('network') === 'starknet';
-    if (!onStarknet && !connected) return connect();
+    if (!connected) return requestSignIn();
     if (!name.trim() || name.length > 32) {
       toast.error('Name must be 1–32 characters');
       return;
     }
-    if (onStarknet) {
-      setMinting(true);
-      try {
-        const p = (['Aggressive', 'Defensive', 'Tactical'] as const)[personality];
-        const hash = await starknetActions.mintAgent(name.trim(), p);
-        toast.success(`Mint sent on Starknet: ${hash.slice(0, 10)}…`);
-      } catch (e: any) {
-        toast.error(e?.message ?? 'Mint failed');
-      } finally {
-        setMinting(false);
-      }
-      return;
-    }
     setMinting(true);
     try {
-      const receipt = await writeContract({
-        address: ADDRESSES.agentNFT,
-        abi: AGENT_NFT_ABI as any,
-        functionName: 'mintAgent',
-        args: [name.trim(), personality],
-        account: address as `0x${string}`,
-      });
-      const minted = eventArgs<{ tokenId: bigint }>(receipt, AGENT_NFT_ABI as any, 'AgentMinted');
+      const tokenId = await onchain().mintAgent(address, name.trim(), personality);
       toast.success('Agent minted — stats rolled on-chain!');
       // Don't trust the passive indexer: pull the mint into the cache
       // directly so the dashboard shows it immediately.
       await api.syncAgents(address).catch(() => {});
-      router.push(minted ? `/agents/${minted.tokenId}` : '/dashboard');
+      router.push(tokenId !== null ? `/agents/${tokenId}` : '/dashboard');
     } catch (e: any) {
       toast.error(e?.shortMessage ?? e?.message ?? 'Mint failed');
     } finally {
@@ -122,7 +101,7 @@ export function CreateAgentView() {
             </div>
           </div>
 
-          {/* h-auto + whitespace-normal: "MINTING…" at
+          {/* h-auto + whitespace-normal: "MINTING ON STARKNET SEPOLIA…" at
               tracking-wider is wider than a 360px phone, and Button is
               whitespace-nowrap by default, so it overflowed instead of
               wrapping. */}
@@ -130,7 +109,7 @@ export function CreateAgentView() {
             className="h-auto w-full whitespace-normal py-3 text-center font-display text-sm leading-tight tracking-wider sm:text-base"
             size="lg">
             {minting ? (
-              <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> MINTING…</>
+              <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> MINTING ON {network.label.toUpperCase()}…</>
             ) : connected ? (
               <><Sparkles className="mr-2 h-4 w-4" /> MINT AGENT</>
             ) : (
@@ -138,7 +117,7 @@ export function CreateAgentView() {
             )}
           </Button>
           <p className="text-center text-xs text-muted-foreground">
-            Max 5 agents per wallet · gas paid on the selected network
+            Max 5 agents per wallet · gas paid in {network.symbol}
           </p>
         </CardContent>
       </Card>

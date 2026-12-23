@@ -1,14 +1,14 @@
--- Wipe all testnet game state before running on Base Sepolia (84532).
+-- Wipe all game state before pointing this database at another chain.
 --
 -- Why this is needed: nothing in models.py carries a chain identifier.
 -- `agents` is keyed by token_id alone and `player_progress` by wallet
--- alone, so rows written while the game ran on testnet are
--- indistinguishable from mainnet rows — and because every redeploy
--- restarts token IDs at 1, a leftover testnet agent sits exactly where
--- the first mainnet mint belongs.
+-- alone, so rows written for one chain are
+-- indistinguishable from another chain's rows — and because every redeploy
+-- restarts token IDs at 1, a leftover agent sits exactly where
+-- the first new mint belongs.
 --
 -- This DELETES ALL PLAYER POINTS, AGENTS, AND MATCH HISTORY. Take a
--- Supabase snapshot first if you want the testnet data back.
+-- Supabase snapshot first if you want the old data back.
 --
 -- Run against the Supabase Postgres in DATABASE_URL:
 --   psql "$DATABASE_URL" -f backend/sql/reset_game_state.sql
@@ -28,6 +28,7 @@ TRUNCATE TABLE
     combat_matches,
     solo_games,
     inventory,
+    processed_events,
     agent_loadouts,
     player_progress,
     agents

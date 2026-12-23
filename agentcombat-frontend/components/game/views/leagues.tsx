@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { keccak256, parseEther, toBytes } from 'viem';
+import { parseEther } from 'viem';
 import { useWallet } from '@/lib/wallet';
 import { api } from '@/lib/api';
-import { writeContract } from '@/lib/tx';
-import { ADDRESSES, LEAGUE_ABI } from '@/lib/contracts';
+import { onchain } from '@/lib/actions';
+import { useNetwork } from '@/lib/network';
 import type { Agent, LeagueInfo } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,8 +17,6 @@ import {
 import { Users, Plus, KeyRound, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
-const ZERO_HASH = `0x${'0'.repeat(64)}` as const;
-
 function fmtTime(unix: number) {
   return new Date(unix * 1000).toLocaleString(undefined, {
     month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -27,6 +25,7 @@ function fmtTime(unix: number) {
 
 export function LeaguesView() {
   const { address, connected, connect } = useWallet();
+  const { symbol } = useNetwork();
   const [leagues, setLeagues] = useState<LeagueInfo[]>([]);
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
   const [busy, setBusy] = useState(false);
@@ -61,24 +60,18 @@ export function LeaguesView() {
     }
     setBusy(true);
     try {
-      await writeContract({
-        address: ADDRESSES.league,
-        abi: LEAGUE_ABI as any,
-        functionName: 'createLeague',
-        args: [
-          parseEther(fee || '0'),
-          Number(maxPlayers),
-          BigInt(startTs),
-          BigInt(endTs),
-          code.trim() ? keccak256(toBytes(code.trim())) : ZERO_HASH,
-        ],
-        account: address as `0x${string}`,
+      await onchain().createLeague(address, {
+        entryFee: parseEther(fee || '0'),
+        maxPlayers: Number(maxPlayers),
+        start: startTs,
+        end: endTs,
+        code: code.trim(),
       });
       toast.success(code.trim()
         ? `League room created — share the code "${code.trim()}" with your players`
         : 'Public league room created');
     } catch (e: any) {
-      toast.error(e?.shortMessage ?? 'Create failed');
+      toast.error(e?.shortMessage ?? e?.message ?? 'Create failed');
     } finally {
       setBusy(false);
     }
@@ -89,17 +82,11 @@ export function LeaguesView() {
     if (!joinId || !joinAgent) return toast.error('League ID and agent required');
     setBusy(true);
     try {
-      await writeContract({
-        address: ADDRESSES.league,
-        abi: LEAGUE_ABI as any,
-        functionName: 'join',
-        args: [BigInt(joinId), joinCode, BigInt(joinAgent)],
-        value: parseEther(joinFee || '0'),
-        account: address as `0x${string}`,
-      });
+      await onchain().joinLeague(
+        address, BigInt(joinId), joinCode.trim(), Number(joinAgent), parseEther(joinFee || '0'));
       toast.success(`Joined league #${joinId} — come back after it starts to play your fixtures`);
     } catch (e: any) {
-      toast.error(e?.shortMessage ?? 'Join failed — check the ID, code, and entry fee');
+      toast.error(e?.shortMessage ?? e?.message ?? 'Join failed — check the ID, code, and entry fee');
     } finally {
       setBusy(false);
     }
@@ -119,7 +106,7 @@ export function LeaguesView() {
         <Card className="border-border bg-card/60">
           <CardHeader><CardTitle className="font-display text-lg flex items-center gap-2"><Plus className="h-4 w-4 text-primary" /> Create a room</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Entry fee (ETH)</label>
+            <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Entry fee ({symbol})</label>
               <Input value={fee} onChange={(e) => setFee(e.target.value)} className="bg-background/60" /></div>
             <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Max players</label>
               <Input value={maxPlayers} onChange={(e) => setMaxPlayers(e.target.value)} className="bg-background/60" /></div>
@@ -145,7 +132,7 @@ export function LeaguesView() {
               <Input value={joinId} onChange={(e) => setJoinId(e.target.value)} placeholder="1" className="bg-background/60" /></div>
             <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Code (if private)</label>
               <Input value={joinCode} onChange={(e) => setJoinCode(e.target.value)} className="bg-background/60" /></div>
-            <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Entry fee (ETH)</label>
+            <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Entry fee ({symbol})</label>
               <Input value={joinFee} onChange={(e) => setJoinFee(e.target.value)} className="bg-background/60" /></div>
             <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Your agent</label>
               <Select value={joinAgent} onValueChange={setJoinAgent}>

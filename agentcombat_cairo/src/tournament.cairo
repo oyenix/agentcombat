@@ -41,7 +41,7 @@ pub trait ITournament<T> {
     fn next_tournament_id(self: @T) -> u256;
 }
 
-/// Bracket tournaments with an on-chain BOT prize pool. Prizes are 50/30/20 of
+/// Bracket tournaments with an on-chain STRK prize pool. Prizes are 50/30/20 of
 /// the post-fee pool. Entrants must approve this contract for the entry fee.
 #[starknet::contract]
 pub mod Tournament {

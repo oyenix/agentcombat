@@ -1,7 +1,7 @@
 # Agent Arena — Contracts (Phase 1)
 
-Smart contract layer for Agent Arena on **BOT Chain** (EVM, chainId 677,
-gas token BOT, explorer: https://scan.botchain.ai).
+Smart contract layer for Agent Arena on **Base** (Sepolia testnet 84532, mainnet
+8453; stakes and gas in ETH). The Starknet versions are in `agentcombat_cairo/`.
 
 ## Contracts
 
@@ -40,7 +40,7 @@ from eth_account.messages import encode_typed_data
 
 domain = {
     "name": "AgentArena", "version": "1",
-    "chainId": 677, "verifyingContract": ARENA_ADDRESS,
+    "chainId": 84532, "verifyingContract": ARENA_ADDRESS,
 }
 types = {"BattleResult": [
     {"name": "battleId", "type": "uint256"},
@@ -56,12 +56,12 @@ signed = Account.sign_typed_data(SIGNER_KEY, domain, types, message)
 
 ```bash
 npm install
-cp .env.example .env   # fill PRIVATE_KEY, BOTCHAIN_RPC, GAME_SIGNER_ADDRESS
-npx hardhat run script/deploy.ts --network botchainTestnet
+cp .env.example .env   # fill PRIVATE_KEY, BASE_SEPOLIA_RPC, GAME_SIGNER_ADDRESS
+npx hardhat run script/deploy.ts --network baseSepolia
 ```
 
-Get the testnet RPC/chainId from https://dev-docs.botchain.ai and testnet
-BOT from https://faucet.botchain.ai/basic.
+Explorer: https://sepolia.basescan.org. Testnet ETH faucets are listed at
+https://docs.base.org.
 
 ## Next (Phase 1 remaining)
 

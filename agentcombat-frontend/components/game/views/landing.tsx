@@ -1,6 +1,7 @@
 'use client';
 
-import { useWallet } from '@/lib/wallet';
+import { requestSignIn, useWallet } from '@/lib/wallet';
+import { useNetwork } from '@/lib/network';
 import { Button } from '@/components/ui/button';
 import { Swords, Zap, Trophy, Brain, Sparkles, ChevronRight, Wallet, Shield, Cpu } from 'lucide-react';
 
@@ -9,12 +10,11 @@ interface LandingViewProps {
 }
 
 export function LandingView({ onEnter }: LandingViewProps) {
-  const { connect, connecting } = useWallet();
+  const { connected, connecting } = useWallet();
+  const network = useNetwork();
 
-  const handleConnect = async () => {
-    await connect();
-    onEnter();
-  };
+  const handleConnect = () => (connected ? onEnter() : requestSignIn());
+
 
   return (
     <div className="relative">
@@ -27,7 +27,7 @@ export function LandingView({ onEnter }: LandingViewProps) {
         <div className="relative">
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-4 py-1.5 text-xs font-medium text-primary">
             <Sparkles className="h-3.5 w-3.5" />
-            Live on Base Sepolia
+            Live on {network.label}
           </div>
 
           {/* Logo */}
@@ -65,13 +65,13 @@ export function LandingView({ onEnter }: LandingViewProps) {
               ) : (
                 <>
                   <Wallet className="h-5 w-5" />
-                  Connect Wallet to Enter
+                  {connected ? 'Enter' : 'Get Started'}
                   <ChevronRight className="h-5 w-5" />
                 </>
               )}
             </Button>
             <p className="mt-3 text-xs text-muted-foreground">
-              MetaMask or any injected wallet · auto-switches to Base Sepolia (84532)
+              Google sign-in, {network.id === 'starknet' ? 'Ready or Braavos' : 'MetaMask or any injected wallet'} · on {network.label}
             </p>
           </div>
         </div>
@@ -101,7 +101,7 @@ export function LandingView({ onEnter }: LandingViewProps) {
           {
             icon: Trophy,
             title: 'Compete Onchain',
-            desc: 'Climb the leaderboard. Results recorded on Base Sepolia for permanent reputation.',
+            desc: `Climb the leaderboard. Results recorded on ${network.label} for permanent reputation.`,
             color: 'text-success',
           },
         ].map((f) => {

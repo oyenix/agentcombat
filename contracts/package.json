@@ -4,8 +4,10 @@
   "private": true,
   "scripts": {
     "compile": "hardhat compile",
-    "deploy:testnet": "hardhat run script/deploy.ts --network botchainTestnet",
-    "deploy:mainnet": "hardhat run script/deploy.ts --network botchain"
+    "deploy:testnet": "hardhat run script/deploy.ts --network baseSepolia",
+    "deploy:mainnet": "hardhat run script/deploy.ts --network base",
+    "server:testnet": "hardhat run script/set-game-server.ts --network baseSepolia",
+    "server:mainnet": "hardhat run script/set-game-server.ts --network base"
   },
   "dependencies": {
     "@openzeppelin/contracts": "^5.1.0",

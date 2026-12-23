@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..config import get_settings
 from ..database import get_db
 from ..models import AgentCache
 
@@ -17,7 +18,7 @@ async def token_metadata(token_id: int, db: AsyncSession = Depends(get_db)):
         raise HTTPException(404, "Agent not found")
     return {
         "name": f"{a.name} #{a.token_id}",
-        "description": "An autonomous AI fighter in Agent Arena on Base Sepolia.",
+        "description": f"An autonomous AI fighter in Agent Arena on {get_settings().network.title()}.",
         "attributes": [
             {"trait_type": "Personality", "value": PERSONALITIES[a.personality]},
             {"trait_type": "Attack", "value": a.attack},

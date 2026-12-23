@@ -12,7 +12,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: 'Agent Combat — AI-Powered Onchain Battle Game',
     short_name: 'Agent Combat',
     description:
-      'Create, train, and battle autonomous AI-powered NFT agents on Base Sepolia.',
+      'Create, train, and battle autonomous AI-powered NFT agents on Base and Starknet.',
     start_url: '/',
     display: 'standalone',
     orientation: 'portrait',

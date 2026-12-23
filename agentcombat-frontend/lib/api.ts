@@ -1,3 +1,4 @@
+import { getNetwork } from './network';
 import type {
   Agent,
   Battle,
@@ -10,19 +11,17 @@ import type {
   TournamentInfo,
 } from './types';
 
-const onStarknet = typeof window !== 'undefined' && localStorage.getItem('network') === 'starknet';
-const API = (onStarknet
-  ? process.env.NEXT_PUBLIC_STARKNET_API_URL
-  : process.env.NEXT_PUBLIC_API_URL) ?? 'http://localhost:8000';
+/** The API instance for the player's current network. */
+export const apiUrl = () => getNetwork().api;
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${API}${path}`, { cache: 'no-store' });
+  const res = await fetch(`${apiUrl()}${path}`, { cache: 'no-store' });
   if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
   return res.json();
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${API}${path}`, {
+  const res = await fetch(`${apiUrl()}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -48,10 +47,11 @@ export const api = {
   marketCatalog: () =>
     get<{
       points_per_usd: number;
-      eth_usd_price: number;
+      token_symbol: string;
+      token_usd_price: number;
       items: {
         id: string; kind: 'skin' | 'boost' | 'power'; name: string; desc: string;
-        point_price: number; usd_price: number; bot_price_wei: string;
+        point_price: number; usd_price: number; token_price_wei: string;
         boost: number[] | null; power: Record<string, number> | null;
         combat: Record<string, number> | null;
         tier: string | null; rating: number | null;
@@ -114,7 +114,7 @@ export const api = {
   tournament: (id: number) => get<TournamentInfo>(`/tournaments/${id}`),
 };
 
-/** Poll a battle until the listener resolves it (a few seconds on Base Sepolia). */
+/** Poll a battle until the listener resolves it (usually a few seconds). */
 export async function waitForBattle(
   battleId: number,
   timeoutMs = 30_000,

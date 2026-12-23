@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { api, waitForBattle } from '@/lib/api';
+import { useNetwork } from '@/lib/network';
 import type { Battle, BattleLog } from '@/lib/types';
 import { BattleReplay } from '@/components/game/battle-replay';
 import { Button } from '@/components/ui/button';
@@ -11,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Loader2, ExternalLink } from 'lucide-react';
 
 export function BattleView() {
+  const network = useNetwork();
   const params = useSearchParams();
   const id = Number(params.get('id') ?? 0);
   const [battle, setBattle] = useState<Battle | null>(null);
@@ -36,7 +38,7 @@ export function BattleView() {
         </div>
         {battle?.tx_hash && (
           <a
-            href={`https://sepolia.basescan.org/tx/${battle.tx_hash.startsWith('0x') ? battle.tx_hash : `0x${battle.tx_hash}`}`}
+            href={network.txUrl(battle.tx_hash)}
             target="_blank" rel="noreferrer"
             className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
           >
@@ -48,7 +50,7 @@ export function BattleView() {
       {!battle && !error && (
         <div className="flex flex-col items-center gap-3 py-20 text-muted-foreground">
           <Loader2 className="h-6 w-6 animate-spin text-primary" />
-          <p>Agents are fighting on Base Sepolia… (resolves in seconds)</p>
+          <p>Agents are fighting on {network.label}… (resolves in seconds)</p>
         </div>
       )}
 

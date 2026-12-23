@@ -139,19 +139,27 @@ class PlayerProgress(Base):
 
 
 class InventoryItem(Base):
-    """Items a wallet owns (from redemption or BOT purchase)."""
+    """Items a wallet owns (from redemption or an on-chain purchase)."""
 
     __tablename__ = "inventory"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     wallet: Mapped[str] = mapped_column(String(66), index=True)
     item_id: Mapped[str] = mapped_column(String(32))
-    source: Mapped[str] = mapped_column(String(12), default="points")  # points|bot
+    source: Mapped[str] = mapped_column(String(12), default="points")  # points|token
     consumed: Mapped[bool] = mapped_column(default=False)  # boosts consume
     tx_hash: Mapped[str] = mapped_column(String(66), default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ProcessedEvent(Base):
+    """On-chain purchases already credited, so a re-scan never grants twice."""
+
+    __tablename__ = "processed_events"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)  # tx:index
 
 
 class AgentLoadout(Base):

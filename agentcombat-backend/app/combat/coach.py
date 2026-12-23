@@ -33,7 +33,7 @@ class Step:
     id: str
     title: str
     text: str
-    highlight: str | None          # atk | atk-hold | def | super
+    highlight: str | None          # move | jump | atk | atk-hold | skill | def | super
     #: freeze this many ms before the opponent's blow lands (None = no freeze)
     freeze_before_impact_ms: float | None = None
     #: freeze as soon as the player's super meter is full
@@ -47,6 +47,20 @@ class Step:
 
 STEPS: list[Step] = [
     Step(
+        id="move",
+        title="Move",
+        text="Hold an arrow button to walk (A and D on a keyboard). Your strikes "
+             "only land when you are close enough.",
+        highlight="move",
+    ),
+    Step(
+        id="jump",
+        title="Jump",
+        text="Tap JUMP (W on a keyboard). A quick punch passes under you while you "
+             "are in the air. Kicks and supers still catch you.",
+        highlight="jump",
+    ),
+    Step(
         id="light",
         title="Light attack",
         text="Tap ATK to throw a quick jab. It is fast and cheap — this is your "
@@ -59,6 +73,13 @@ STEPS: list[Step] = [
         text="Now HOLD ATK for about half a second and let go. Twice the damage, "
              "but a long wind-up your opponent can see coming.",
         highlight="atk-hold",
+    ),
+    Step(
+        id="skill",
+        title="Skill",
+        text="Every fighter has one move nobody else has. Tap SKILL (U on a "
+             "keyboard) for Voltex's Blitz: a dash straight into a punch.",
+        highlight="skill",
     ),
     Step(
         id="block",
@@ -167,7 +188,10 @@ class Coach:
                 if 0 < remaining <= step.freeze_before_impact_ms:
                     # Don't freeze if the player is mid-stagger or gassed —
                     # they physically could not answer the prompt.
-                    if m.t >= me.staggered_until and not me.is_exhausted(m.t):
+                    # Same if they're in mid-air, or the blow would miss.
+                    if (m.t >= me.staggered_until and not me.is_exhausted(m.t)
+                            and me.jump_started < 0
+                            and m.in_reach(1, opp.attack_kind, lunge=True)):
                         self._freeze(m, for_swing=opp.phase_ends_at)
                         # Teaching accommodation: hand them a CLEAN guard.
                         # Repeated DEF presses normally shrink the block
@@ -181,7 +205,8 @@ class Coach:
 
         # Freeze the moment the special is available.
         elif step.freeze_on_super_ready:
-            if me.super_ready and me.phase == "idle" and m.t >= me.staggered_until:
+            if (me.super_ready and me.phase == "idle" and m.t >= me.staggered_until
+                    and me.jump_started < 0):
                 self._freeze(m, for_swing=None)
 
     def after_tick(self, m: CombatMatch) -> None:
@@ -197,8 +222,11 @@ class Coach:
                 continue
             kind = e.get("kind")
             hit = (
-                (step.id == "light" and kind == "windup" and e.get("attack") == "light")
+                (step.id == "move" and kind == "move" and e.get("dir") != 0)
+                or (step.id == "jump" and kind == "jump")
+                or (step.id == "light" and kind == "windup" and e.get("attack") == "light")
                 or (step.id == "heavy" and kind == "windup" and e.get("attack") == "heavy")
+                or (step.id == "skill" and kind == "skill")
                 or (step.id == "block" and kind == "blocked")
                 or (step.id == "parry" and kind == "parry")
                 or (step.id == "super" and kind == "super_start")

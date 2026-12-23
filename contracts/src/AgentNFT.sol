@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
-/// @title AgentNFT — AI battle agents for Agent Arena on BOT Chain
+/// @title AgentNFT — AI battle agents for Agent Arena on Base
 /// @notice Each agent is an ERC721 with on-chain stats. Stats are the source
 ///         of truth for battle resolution; the AI engine only picks strategy.
 contract AgentNFT is ERC721, Ownable {
@@ -37,6 +37,8 @@ contract AgentNFT is ERC721, Ownable {
     uint64 public constant XP_PER_LEVEL = 500;
     uint32 public constant TIER2_WINS = 25;
     uint32 public constant TIER3_WINS = 60;
+    /// @notice Most a single boostStats call can add to any one stat
+    uint16 public constant MAX_BOOST = 10;
 
     mapping(uint256 => Agent) public agents;
     mapping(address => uint256) public agentCount;
@@ -62,6 +64,9 @@ contract AgentNFT is ERC721, Ownable {
     );
     event AgentLeveledUp(uint256 indexed tokenId, uint16 newLevel);
     event AgentEvolved(uint256 indexed tokenId, uint8 newTier);
+    event AgentBoosted(
+        uint256 indexed tokenId, uint16 atk, uint16 def, uint16 spd, uint16 intel
+    );
     event BattleRecorded(uint256 indexed tokenId, bool won, uint64 xpGained);
     event ArenaUpdated(address indexed arena, bool authorized);
 
@@ -71,6 +76,7 @@ contract AgentNFT is ERC721, Ownable {
     error MaxAgentsReached();
     error NameTooLong();
     error AgentDoesNotExist();
+    error BoostTooLarge();
 
     // ---------------------------------------------------------- constructor
 
@@ -198,6 +204,30 @@ contract AgentNFT is ERC721, Ownable {
         }
 
         emit BattleRecorded(tokenId, won, xpGained);
+    }
+
+    /// @notice Permanently raise an agent's stats when its owner uses a stat
+    ///         serum. Sent by the game server, which must be authorized
+    ///         through setArena.
+    function boostStats(
+        uint256 tokenId,
+        uint16 atk,
+        uint16 def,
+        uint16 spd,
+        uint16 intel
+    ) external onlyArena {
+        Agent storage a = agents[tokenId];
+        if (a.level == 0) revert AgentDoesNotExist();
+        if (
+            atk > MAX_BOOST || def > MAX_BOOST ||
+            spd > MAX_BOOST || intel > MAX_BOOST
+        ) revert BoostTooLarge();
+
+        a.attack += atk;
+        a.defense += def;
+        a.speed += spd;
+        a.intelligence += intel;
+        emit AgentBoosted(tokenId, atk, def, spd, intel);
     }
 
     // ---------------------------------------------------------------- views

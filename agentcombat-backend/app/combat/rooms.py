@@ -22,7 +22,7 @@ from fastapi import WebSocket
 
 from ..engine.agent_engine import FighterState as ChainStats
 from .bot_ai import BotController
-from .engine import CombatMatch
+from .engine import TUNING, CombatMatch
 
 log = logging.getLogger("arena.combat")
 
@@ -31,9 +31,20 @@ COUNTDOWN_MS = 3000
 
 
 def _flip_who(e: dict) -> dict:
-    """Mirror a single event's actor index."""
+    """Mirror a single event: the actor's index, and which way they walked."""
     who = e.get("who")
-    return {**e, "who": 1 - who} if isinstance(who, int) else e
+    if isinstance(who, int):
+        e = {**e, "who": 1 - who}
+    if isinstance(e.get("dir"), int):
+        e = {**e, "dir": -e["dir"]}
+    return e
+
+
+def _flip_side(f: dict) -> dict:
+    """Mirror a fighter's place in the arena, so you're always on the left."""
+    if "x" not in f:  # the result log's fighters have no position
+        return f
+    return {**f, "x": round(TUNING["arena_w"]) - f["x"], "move": -f["move"]}
 
 
 def orient(payload: dict, slot: int) -> dict:
@@ -63,7 +74,7 @@ def orient(payload: dict, slot: int) -> dict:
 
     fighters = out.get("fighters")
     if isinstance(fighters, list) and len(fighters) == 2:
-        out["fighters"] = [fighters[1], fighters[0]]
+        out["fighters"] = [_flip_side(fighters[1]), _flip_side(fighters[0])]
     if isinstance(out.get("events"), list):
         out["events"] = [_flip_who(e) for e in out["events"]]
     if out.get("winner") in (0, 1):
@@ -145,6 +156,15 @@ class RoomManager:
             room.match.input_attack(slot, "heavy" if heavy else "light")
         elif kind == "defend":
             room.match.input_defend(slot)
+        elif kind == "move":
+            # sent from the player's own (mirrored) point of view
+            d = msg.get("dir")
+            if type(d) is int:
+                room.match.input_move(slot, d if slot == 0 else -d)
+        elif kind == "jump":
+            room.match.input_jump(slot)
+        elif kind == "skill":
+            room.match.input_skill(slot)
         elif kind == "super":
             # engine checks the meter is actually full — a hacked client
             # asking for a free super just gets ignored
@@ -155,6 +175,7 @@ class RoomManager:
         room.humans.pop(slot, None)
         if room.started and not room.match.over:
             if all(b.who != slot for b in room.bots):
+                room.match.input_move(slot, 0)
                 room.bots.append(BotController(room.match, slot))
                 log.info("Room %s: slot %s AI takeover", room.room_id, slot)
                 # Tell whoever is left why their opponent suddenly plays
@@ -196,9 +217,9 @@ class RoomManager:
 
                 if m.paused:
                     # Frozen for a coaching prompt: no time passes, no bot
-                    # decisions, no new events — but the player's taps still
-                    # reach the engine, stamped at the frozen timestamp.
-                    m.events = []
+                    # decisions — but the player's taps still reach the
+                    # engine, stamped at the frozen timestamp.
+                    pass
                 else:
                     m.tick(dt)
                     for bot in room.bots:
@@ -211,7 +232,11 @@ class RoomManager:
                     if (note := room.coach.message(m)) is not None:
                         await self._broadcast(room, note)
 
-                await self._broadcast(room, {"kind": "state", **m.snapshot(), **extra})
+                # Taken here, not at the start of a tick: players act between
+                # ticks, and their events must go out with the next state.
+                state = {"kind": "state", **m.snapshot(), **extra}
+                m.events = []
+                await self._broadcast(room, state)
 
             extra: dict = {}
             if room.on_finish is not None:

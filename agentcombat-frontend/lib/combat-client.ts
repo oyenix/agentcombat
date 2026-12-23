@@ -1,6 +1,11 @@
 'use client';
 
+import { apiUrl } from './api';
+
 // ---------------------------------------------------------------- types
+
+export type Effect = 'armor' | 'riposte' | 'poison' | 'rage' | 'shadow'
+  | 'ambush' | 'slow' | 'hex' | 'heal';
 
 export interface FighterSnap {
   hp: number;
@@ -8,13 +13,24 @@ export interface FighterSnap {
   stamina: number;
   phase: 'idle' | 'windup' | 'cooldown';
   phase_ends_at: number;
-  attack_kind: 'light' | 'heavy' | 'super';
+  attack_kind: 'light' | 'heavy' | 'super' | 'skill';
   blocking: boolean;
   exhausted_until: number;
   staggered_until: number;
   /** 0-100; at 100 the special is available */
   super_meter: number;
   super_ready: boolean;
+  /** place in the arena, 0-1000; you are always on the left */
+  x: number;
+  move: -1 | 0 | 1;
+  /** match time the current jump began, -1 on the ground */
+  jump_started: number;
+  /** match time the signature move is ready again; null = this fighter has none */
+  skill_ready_at: number | null;
+  /** its full cooldown, ms */
+  skill_cd: number;
+  /** running effects -> match time they end */
+  fx: Partial<Record<Effect, number>>;
   score: {
     damage: number; hits: number; attacks: number;
     defends: number; parries: number; supers: number;
@@ -28,6 +44,8 @@ export interface StateMsg {
   winner: number | null;
   fighters: [FighterSnap, FighterSnap];
   events: any[];
+  /** training only: the coach has stopped the clock */
+  paused?: boolean;
 }
 
 export interface RewardInfo {
@@ -75,8 +93,7 @@ export type ServerMsg =
     };
 
 function wsBase(): string {
-  const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
-  return api.replace(/^http/, 'ws');
+  return apiUrl().replace(/^http/, 'ws');
 }
 
 function qs(params: Record<string, string | number>): string {
@@ -97,7 +114,7 @@ export function pvpWsUrl(params: Record<string, string | number>): string {
 // ------------------------------------------------------------- settings
 
 export interface CombatSettings {
-  swapButtons: boolean; // attack on left instead
+  swapButtons: boolean; // attack on the left, movement on the right
   buttonSize: number; // px
   buttonOpacity: number; // 0..1
   buttonRaise: number; // px from bottom
@@ -173,6 +190,9 @@ export const sfx = {
   crit: (v: number) => { tone(320, 120, 'square', 0.3 * v, 150); tone(640, 80, 'square', 0.15 * v); },
   block: (v: number) => { tone(520, 60, 'triangle', 0.2 * v, 420); },
   parry: (v: number) => { tone(880, 130, 'sine', 0.3 * v, 1320); },
+  whiff: (v: number) => { tone(420, 90, 'sine', 0.12 * v, 180); },
+  jump: (v: number) => { tone(220, 130, 'triangle', 0.16 * v, 480); },
+  skill: (v: number) => { tone(260, 220, 'sawtooth', 0.2 * v, 1040); tone(780, 160, 'triangle', 0.14 * v, 390); },
   windup: (v: number) => { tone(70, 120, 'sine', 0.12 * v, 140); },
   exhausted: (v: number) => { tone(200, 350, 'sawtooth', 0.18 * v, 60); },
   ko: (v: number) => { tone(400, 700, 'sawtooth', 0.35 * v, 40); },

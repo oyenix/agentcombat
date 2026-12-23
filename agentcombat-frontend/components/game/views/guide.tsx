@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useNetwork } from '@/lib/network';
+import { AVATARS } from '@/lib/avatars';
 import { cn } from '@/lib/utils';
 import {
   Award, Coins, Dumbbell, Flame, Gauge, Medal, Plus, Shield, ShoppingBag,
@@ -73,6 +75,8 @@ function Card({ title, children, tone = 'default' }: {
 
 export function GuideView() {
   const [open, setOpen] = useState(false);
+  const { id, label, symbol } = useNetwork();
+  const starknet = id === 'starknet';
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -80,8 +84,8 @@ export function GuideView() {
         <h1 className="font-display text-2xl font-bold tracking-wide text-steel sm:text-3xl">HOW IT ALL WORKS</h1>
         <div className="split-line mt-2 w-40" />
         <p className="mt-3 max-w-2xl text-sm text-muted-foreground">
-          Agent Arena in full: mint an AI fighter as an NFT on Base Sepolia, level it through
-          real-time combat, kit it out, and compete for ETH in solo stakes, duels, leagues
+          Agent Arena in full: mint an AI fighter as an NFT on {label}, level it through
+          real-time combat, kit it out, and compete for {symbol} in solo stakes, duels, leagues
           and tournaments. Everything below is how the game actually behaves — the exact
           numbers the engine and contracts use.
         </p>
@@ -119,14 +123,14 @@ export function GuideView() {
             <ol className="space-y-2 text-sm text-muted-foreground">
               <li>
                 <b className="text-foreground">1. Sign in with Google.</b> A wallet is created
-                for you automatically — no extension, no seed phrase to write down first. You
+                for you automatically, on Base and Starknet — no extension, no seed phrase to write down first. You
                 set a 6-digit PIN, which authorises transactions. Prefer your own wallet?
-                &quot;Use my own wallet&quot; is there too.
+                &quot;Use my own wallet&quot; is there too{starknet && ' (Ready or Braavos)'}.
               </li>
               <li>
                 <b className="text-foreground">2. Fund your wallet.</b> Open{' '}
                 <Link href="/wallet" className="text-primary hover:underline">Wallet</Link>, copy
-                your address, and send ETH to it on Base Sepolia (chain id 84532). You need a little
+                your address, and send {symbol} to it on {label}. You need a little
                 for gas before minting, and more if you want to stake on fights.
               </li>
               <li><b className="text-foreground">3. Mint an agent</b> at <Link href="/create" className="text-primary hover:underline">Mint Agent</Link>. Minting itself is free — you only pay gas.</li>
@@ -144,7 +148,7 @@ export function GuideView() {
                 recovery phrase is available under{' '}
                 <Link href="/wallet" className="text-primary hover:underline">Wallet</Link> — enter
                 your PIN and you can read the twelve words, import them into MetaMask, and walk
-                away with your agents and ETH whenever you like.
+                away with your agents and {symbol} whenever you like.
               </p>
               <p className="pt-1">
                 Set your <b className="text-foreground">security questions</b> as soon as you sign
@@ -195,14 +199,20 @@ export function GuideView() {
           <section className="space-y-4">
             <H id="combat" icon={Swords}>Live combat</H>
             <p className="text-sm text-muted-foreground">
-              Real-time, 90 seconds, two buttons. The server owns every rule — your client
+              Real-time, 90 seconds. One thumb moves, the other fights. The server owns every rule — your client
               only sends taps, so a modified client gains nothing. Play it in landscape.
             </p>
 
+            <Card title="Moving">
+              <div><b className="text-foreground">Hold ◀ ▶</b> — walk. Strikes miss if you are too far apart; every strike also steps you in.</div>
+              <div><b className="text-foreground">JUMP</b> — a light punch passes under you. Kicks and supers still catch you, and you can&apos;t attack or block in the air. Costs 10 stamina.</div>
+              <div><b className="text-foreground">Keyboard</b> — A / D walk, W jump, J punch, K kick, L defend, U skill, I super.</div>
+            </Card>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <Card title="Attacking">
-                <div><b className="text-foreground">Tap ATK</b> — light attack. Base 12 damage, short wind-up, 12 stamina.</div>
-                <div><b className="text-foreground">Hold ATK ~0.4s</b> — heavy attack. Base 22 damage, 1.6× the wind-up, 22 stamina.</div>
+                <div><b className="text-foreground">Tap ATK</b> — light attack, a stretching punch. Base 12 damage, short wind-up, 12 stamina.</div>
+                <div><b className="text-foreground">Hold ATK ~0.4s</b> — heavy attack, a long kick. Base 22 damage, 1.6× the wind-up, 22 stamina.</div>
                 <p className="pt-1">
                   Damage scales with <b>(1 + ATK ÷ 200)</b> and is reduced by the target&apos;s
                   <b> DEF ÷ (DEF + 150)</b>. Crits are 5% + 0.15% per INT, for 1.5× damage.
@@ -263,7 +273,7 @@ export function GuideView() {
                 <Row k="Charge per damage dealt" v="+1.25" />
                 <Row k="Charge per damage taken" v="+0.55" />
                 <Row k="Charge on a parry / block" v="+12 / +3" />
-                <Row k="Super base damage" v="46 (vs 22 heavy)" />
+                <Row k="Super base damage" v="36–52 by fighter (vs 22 heavy)" />
                 <Row k="Wind-up" v="900ms — clearly telegraphed" />
                 <Row k="Stamina cost" v="15" />
               </div>
@@ -286,10 +296,11 @@ export function GuideView() {
             <Card>
               <p>
                 In <Link href="/combat" className="text-primary hover:underline">Combat</Link> you can
-                stake ETH on a fight against the house AI. Your stake is escrowed in the
+                stake {symbol} on a fight against the house AI. Your stake is escrowed in the
                 SoloArena contract before the fight starts.
               </p>
               <div className="pt-2">
+                <Row k="Opponent" v="matches your agent's level and stats" />
                 <Row k="Win" v="1.8× your stake, paid automatically" />
                 <Row k="Lose" v="stake goes to the house" />
                 <Row k="Max stake" v="limited by the prize pool" />
@@ -309,13 +320,13 @@ export function GuideView() {
             <H id="avatars" icon={ShoppingBag}>Avatars, boosts &amp; powers</H>
             <p className="text-sm text-muted-foreground">
               The <Link href="/market" className="text-primary hover:underline">Market</Link> sells three
-              different things. Pay with achievement points or ETH —{' '}
-              <b className="text-foreground">1,000 points = $1</b> of ETH, same value either way.
+              different things. Pay with achievement points or {symbol} —{' '}
+              <b className="text-foreground">1,000 points = $1</b> of {symbol}, same value either way.
             </p>
 
             <div className="grid gap-4 sm:grid-cols-3">
               <Card title="Avatars (skins)">
-                Not cosmetic. Each one changes hit power, defence, attack speed, crit,
+                Not cosmetic. Each one has its own skill and super, and changes hit power, defence, attack speed, crit,
                 parry window, stamina regen, max HP and super charge rate — scaled to
                 what it costs.
               </Card>
@@ -325,25 +336,36 @@ export function GuideView() {
               </Card>
               <Card title="Boosts">
                 Consumed to write <b>permanent stat points on-chain</b> to one agent.
-                One-time use.
+                One-time use.{starknet && ' Base only for now.'}
               </Card>
             </div>
 
-            <Card title="Avatar tiers — what the money buys">
+            <Card title="Every fighter has their own skill and super">
               <p className="pb-2">
-                Measured over 1,400 simulated fights per avatar against an opponent with no
-                avatar equipped:
+                Tap SKILL (U on a keyboard); it recharges after each use. SUPER (I) needs a full
+                meter. Every skill strike and every super can be blocked or parried.
               </p>
-              <Row k="Common (600–800 pts)" v="+0 to +2% win rate" />
-              <Row k="Uncommon (1,000–1,200)" v="+1 to +3%" />
-              <Row k="Rare (1,500–2,000)" v="+2 to +8%" />
-              <Row k="Epic (2,500–3,500)" v="+5 to +11%" />
-              <Row k="Legendary (4,000)" v="+13%" />
-              <p className="pt-2">
-                Each avatar has a personality, not just bigger numbers — Berserker hits
-                hardest but takes more damage; Titan is armoured but swings slower. The best
-                avatar turns a coin flip into roughly 2:1, so it&apos;s worth paying for, but a
-                better player on a cheap avatar still beats a worse one on an expensive one.
+              {Object.values(AVATARS).map((a) => (
+                <div key={a.name} className="border-t border-border/50 py-2 text-xs">
+                  <b className="font-display" style={{ color: a.color }}>{a.name}</b>
+                  <p><b className="text-foreground">{a.ability.name}</b> · {a.ability.desc}</p>
+                  <p><b className="text-warning">{a.super.name}</b> · {a.super.desc}</p>
+                </div>
+              ))}
+            </Card>
+
+            <Card tone="good" title="Who you can fight as">
+              Against the AI you can play as <b>any fighter</b>, bought or not. Against other
+              people you can only bring <b>fighters you own</b>, and you face the one your
+              opponent brought.
+            </Card>
+
+            <Card title="What a pricier fighter buys">
+              <p>
+                In simulated fights against an opponent with no fighter at all, the 12 win
+                between about 49% and 65% of the time, with the most expensive ones at the top.
+                That edge is real but small: a better player on a cheap fighter still beats a
+                worse one on an expensive fighter.
               </p>
             </Card>
 
@@ -366,7 +388,7 @@ export function GuideView() {
               <p>
                 You and another human in the same 90-second fight, on the same authoritative
                 server, both tapping your own attacks, blocks, parries and supers. Your
-                agent&apos;s stats and equipped avatar apply exactly as they do against the AI.
+                agent&apos;s stats apply, and you pick which of the fighters you own to bring.
               </p>
               <div className="pt-2">
                 <Row k="Find opponent" v="open queue, first match wins" />
@@ -384,7 +406,7 @@ export function GuideView() {
               These are the challenge / quick-match battles further down the Arena page. Both
               agents are resolved by the deterministic engine from a seed fixed on-chain, and
               the result is submitted with a hash of the full replay. You choose the matchup
-              and the wager; nobody taps a button. This is the one that supports ETH wagers,
+              and the wager; nobody taps a button. This is the one that supports {symbol} wagers,
               and the one to use against players who are offline.
             </Card>
 
@@ -401,7 +423,7 @@ export function GuideView() {
               </Card>
               <Card title="Challenge — optional wager">
                 <p>
-                  Post a challenge against a specific agent with a ETH stake. The other player
+                  Post a challenge against a specific agent with a {symbol} stake. The other player
                   must <b>accept</b> and match it. Winner takes the pot minus a 2.5% fee.
                 </p>
                 <p className="pt-1">

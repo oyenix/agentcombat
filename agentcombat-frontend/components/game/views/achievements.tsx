@@ -1,13 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useWallet } from '@/lib/wallet';
+import { requestSignIn, useWallet } from '@/lib/wallet';
+import { apiUrl } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { Award, Loader2, Lock, Star } from 'lucide-react';
 import { toast } from 'sonner';
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
 
 interface Ach {
   id: string; name: string; desc: string; points: number;
@@ -30,7 +29,7 @@ function pctOf(a: Ach): number {
 }
 
 export function AchievementsView() {
-  const { address, connected, connect, signMessage } = useWallet();
+  const { address, connected, signMessage } = useWallet();
   const [points, setPoints] = useState(0);
   const [achs, setAchs] = useState<Ach[]>([]);
   const [claiming, setClaiming] = useState(false);
@@ -39,7 +38,7 @@ export function AchievementsView() {
     if (!address) return;
     // no-store: this is refetched immediately after claiming, and a
     // replayed cache response would show the pre-claim state
-    const r = await fetch(`${API}/market/achievements/${address}`, { cache: 'no-store' });
+    const r = await fetch(`${apiUrl()}/market/achievements/${address}`, { cache: 'no-store' });
     const data = await r.json();
     setPoints(data.points);
     setAchs(data.achievements);
@@ -53,7 +52,7 @@ export function AchievementsView() {
     setClaiming(true);
     try {
       const signature = await signMessage('agent-arena:market:claim');
-      const r = await fetch(`${API}/market/claim`, {
+      const r = await fetch(`${apiUrl()}/market/claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ wallet: address, signature }),
@@ -78,7 +77,7 @@ export function AchievementsView() {
       <div className="flex flex-col items-center gap-4 py-24">
         <Award className="h-10 w-10 text-muted-foreground" />
         <p className="text-muted-foreground">Connect your wallet to see your achievements.</p>
-        <Button onClick={connect} className="font-display tracking-wider">CONNECT WALLET</Button>
+        <Button onClick={requestSignIn} className="font-display tracking-wider">CONNECT WALLET</Button>
       </div>
     );
   }

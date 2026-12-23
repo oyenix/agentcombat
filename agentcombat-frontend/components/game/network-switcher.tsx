@@ -1,43 +1,45 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { ensureChain } from '@/lib/chain';
-import { connectStarknet } from '@/lib/starknet';
+import { useState } from 'react';
+import { toast } from 'sonner';
+import {
+  NETWORKS, rememberWallet, starknetAvailable, switchNetwork, useNetwork, type NetworkId,
+} from '@/lib/network';
+import { loadSession } from '@/lib/embedded-wallet';
+import { connectStarknet, starknetWallet } from '@/lib/starknet';
 
 export function NetworkSwitcher() {
-  const [label, setLabel] = useState('Network');
+  const network = useNetwork();
+  const [busy, setBusy] = useState(false);
+  if (!starknetAvailable) return null;
 
-  useEffect(() => {
-    if (localStorage.getItem('network') === 'starknet') setLabel('Starknet Sepolia');
-  }, []);
-
-  async function pick(net: string) {
+  async function pick(id: NetworkId) {
+    setBusy(true);
     try {
-      if (net === 'base') {
-        await ensureChain();
-        localStorage.setItem('network', 'base');
-        setLabel('Base Sepolia');
-      } else {
-        const a = await connectStarknet();
-        localStorage.setItem('network', 'starknet');
-        setLabel(`Starknet ${a.slice(0, 6)}…${a.slice(-4)}`);
+      // Google players have a wallet on both networks. Otherwise, if there's a
+      // Starknet wallet installed, connect it now; if not, they can sign in there.
+      if (id === 'starknet' && !loadSession() && starknetWallet()) {
+        await connectStarknet();
+        rememberWallet(id); // reconnects silently after the reload
       }
-      window.location.reload();
+      switchNetwork(id);
     } catch (e: any) {
-      alert(e?.message ?? 'Could not switch network');
+      toast.error(e?.message ?? 'Could not switch network');
+      setBusy(false);
     }
   }
 
   return (
     <select
-      aria-label="Switch network"
-      value=""
-      onChange={(e) => pick(e.target.value)}
-      className="fixed bottom-20 right-3 z-50 rounded border bg-background px-3 py-2 text-sm"
+      aria-label="Network"
+      value={network.id}
+      disabled={busy}
+      onChange={(e) => pick(e.target.value as NetworkId)}
+      className="h-8 rounded-lg border border-border bg-background px-1.5 text-xs font-semibold text-foreground outline-none focus:border-primary"
     >
-      <option value="" disabled>{label}</option>
-      <option value="base">Base Sepolia</option>
-      <option value="starknet">Starknet Sepolia</option>
+      {Object.values(NETWORKS).map((n) => (
+        <option key={n.id} value={n.id}>{n.id === 'base' ? 'Base' : 'Starknet'}</option>
+      ))}
     </select>
   );
 }

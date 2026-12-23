@@ -1,6 +1,6 @@
 """League rooms: live standings and async fixture play.
 
-Playing a fixture requires an EIP-191 signature from the initiator agent's
+Playing a fixture requires a wallet signature from the initiator agent's
 owner wallet over the message "agent-arena:play:{league_id}:{fixture_idx}"
 — so only the real owner can play their fixtures, without needing any
 session system.
@@ -8,13 +8,12 @@ session system.
 
 from datetime import datetime, timezone
 
-from eth_account import Account
-from eth_account.messages import encode_defunct
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..chain.auth import verify_signature
 from ..database import get_db
 from ..engine.agent_engine import FighterState, Personality
 from ..engine.league import compute_standings, fixture_seed
@@ -27,7 +26,7 @@ router = APIRouter(prefix="/leagues", tags=["leagues"])
 
 class PlayFixtureBody(BaseModel):
     wallet: str
-    signature: str  # EIP-191 over "agent-arena:play:{league_id}:{idx}"
+    signature: str  # over "agent-arena:play:{league_id}:{idx}"
 
 
 def _to_fighter(a: AgentCache) -> FighterState:
@@ -155,18 +154,11 @@ async def play_fixture_endpoint(
     if initiator_agent is None or opponent_agent is None:
         raise HTTPException(404, "Agent not found")
 
-    message = f"agent-arena:play:{league_id}:{idx}"
-    try:
-        recovered = Account.recover_message(
-            encode_defunct(text=message), signature=body.signature
-        )
-    except Exception:
-        raise HTTPException(401, "Bad signature")
-    if (
-        recovered.lower() != body.wallet.lower()
-        or recovered.lower() != initiator_agent.owner.lower()
-    ):
+    if body.wallet.lower() != initiator_agent.owner.lower():
         raise HTTPException(403, "Signer does not own the initiating agent")
+    await verify_signature(
+        body.wallet, body.signature, f"agent-arena:play:{league_id}:{idx}"
+    )
 
     # ---- deterministic battle from the on-chain league seed ----
     fa = _to_fighter(initiator_agent)

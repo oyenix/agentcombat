@@ -3,7 +3,7 @@ set -uo pipefail
 
 NET="--network sepolia"
 DEPLOYER=0x066f362b55a15e3c0b552070d57430c7e7a8672ee2cd086fb7fcee4eaaa3de50
-STRK=0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d   # stake token (stand-in for BOT)
+STRK=0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d   # stake token
 SERVER=$DEPLOYER                                                          # game server signer
 BASE_URI="https://agentcombat.xyz/metadata/"                              # change to your metadata URL
 

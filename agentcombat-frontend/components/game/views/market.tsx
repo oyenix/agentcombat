@@ -1,10 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useWallet } from '@/lib/wallet';
-import { api } from '@/lib/api';
-import { writeContract } from '@/lib/tx';
-import { usdToWei } from '@/lib/ethPrice';
+import { requestSignIn, useWallet } from '@/lib/wallet';
+import { api, apiUrl } from '@/lib/api';
+import { onchain } from '@/lib/actions';
+import { useNetwork } from '@/lib/network';
+import { fmtAmount, usdToWei } from '@/lib/price';
 import { AVATARS } from '@/lib/avatars';
 import type { Agent } from '@/lib/types';
 import { Button } from '@/components/ui/button';
@@ -14,26 +15,11 @@ import {
 import { cn } from '@/lib/utils';
 import { ShoppingBag, Star, Zap, FlaskConical, Shirt, Loader2, Check } from 'lucide-react';
 import { toast } from 'sonner';
-import type { Abi, Address } from 'viem';
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
-const SHOP_ADDRESS = (process.env.NEXT_PUBLIC_SHOP ?? '') as Address;
-const SHOP_ABI = [
-  {
-    name: 'purchase', type: 'function', stateMutability: 'payable',
-    inputs: [{ name: 'itemId', type: 'string' }, { name: 'agentId', type: 'uint256' }],
-    outputs: [],
-  },
-  {
-    name: 'priceOf', type: 'function', stateMutability: 'view',
-    inputs: [{ name: '', type: 'string' }],
-    outputs: [{ name: '', type: 'uint128' }],
-  },
-] as const satisfies Abi;
+import { formatEther } from 'viem';
 
 interface Item {
   id: string; kind: 'skin' | 'boost' | 'power'; name: string; desc: string;
-  point_price: number; usd_price: number; bot_price_wei: string;
+  point_price: number; usd_price: number; token_price_wei: string;
   boost: number[] | null; power: Record<string, number> | null;
   /** avatars only: combat modifiers, rarity tier, and a 0-100 summary */
   combat: Record<string, number> | null;
@@ -71,16 +57,14 @@ function describeMods(combat: Record<string, number>): string[] {
   return out;
 }
 
-const fmtBot = (wei: bigint) => {
-  const n = Number(wei / BigInt(1e12)) / 1e6;
-  return n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(2) : n.toFixed(4);
-};
+const fmtTokens = (wei: bigint) => fmtAmount(Number(formatEther(wei)));
 interface InvRow { id: number; item_id: string; source: string; consumed: boolean }
 
 const KIND_ICON = { skin: Shirt, boost: FlaskConical, power: Zap } as const;
 
 export function MarketView() {
-  const { address, connected, connect, signMessage } = useWallet();
+  const { address, connected, signMessage } = useWallet();
+  const { symbol } = useNetwork();
   const [tab, setTab] = useState<'skin' | 'boost' | 'power'>('skin');
   const [catalog, setCatalog] = useState<Item[]>([]);
   const [inv, setInv] = useState<InvRow[]>([]);
@@ -88,14 +72,14 @@ export function MarketView() {
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
   const [targetAgent, setTargetAgent] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
-  const [botUsd, setBotUsd] = useState<number | null>(null);
+  const [tokenUsd, setTokenUsd] = useState<number | null>(null);
 
 
-  /** ETH wei this item costs at the live rate (backend wei is the fallback). */
-  const itemBotWei = useCallback((item: Item): bigint => {
-    if (botUsd !== null) return usdToWei(item.point_price / 1000, botUsd);
-    return BigInt(item.bot_price_wei ?? '0');
-  }, [botUsd]);
+  /** What this item costs at the live rate (backend wei is the fallback). */
+  const itemWei = useCallback((item: Item): bigint => {
+    if (tokenUsd !== null) return usdToWei(item.point_price / 1000, tokenUsd);
+    return BigInt(item.token_price_wei ?? '0');
+  }, [tokenUsd]);
 
   const refresh = useCallback(async () => {
     // `cache: 'no-store'` is load-bearing, not decoration. Without it the
@@ -103,13 +87,12 @@ export function MarketView() {
     // so the refetch fired right after a redeem/equip returns the
     // PRE-purchase inventory and the card never changes — which is
     // exactly what made a manual page reload look mandatory.
-    const cat = await fetch(`${API}/market/catalog`, { cache: 'no-store' }).then((r) => r.json());
+    const cat = await fetch(`${apiUrl()}/market/catalog`, { cache: 'no-store' }).then((r) => r.json());
     setCatalog(Array.isArray(cat) ? cat : cat.items);
-    // Backend is the single price source: live ETH price,
-    // BOT_USD_PRICE fallback otherwise. 1,000 points = $1 of ETH.
-    if (!Array.isArray(cat) && cat.eth_usd_price > 0) setBotUsd(cat.eth_usd_price);
+    // 1,000 points = $1 of the network's token, at the backend's live rate.
+    if (!Array.isArray(cat) && cat.token_usd_price > 0) setTokenUsd(cat.token_usd_price);
     if (!address) return [] as InvRow[];
-    const i = await fetch(`${API}/market/inventory/${address}`, { cache: 'no-store' })
+    const i = await fetch(`${apiUrl()}/market/inventory/${address}`, { cache: 'no-store' })
       .then((r) => r.json());
     setInv(i.items);
     setPoints(i.points);
@@ -122,7 +105,7 @@ export function MarketView() {
   useEffect(() => { refresh().catch(() => {}); }, [refresh]);
 
   /**
-   * Poll until the on-chain grant shows up. A ETH purchase is only
+   * Poll until the on-chain grant shows up. An on-chain purchase is only
    * credited once the chain listener sees the ItemPurchased event, which
    * depends on block time + its poll interval — a single fixed-delay
    * refetch loses that race often enough that the item silently never
@@ -160,7 +143,7 @@ export function MarketView() {
     setBusy(`redeem-${item.id}`);
     try {
       const signature = await signMessage(`agent-arena:market:redeem:${item.id}`);
-      const r = await fetch(`${API}/market/redeem`, {
+      const r = await fetch(`${apiUrl()}/market/redeem`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ wallet: address, item_id: item.id, signature }),
       });
@@ -180,24 +163,15 @@ export function MarketView() {
     } finally { setBusy(null); }
   }
 
-  async function buyWithBot(item: Item) {
-    if (!SHOP_ADDRESS) return toast.error('Shop contract not configured');
+  async function buyWithTokens(item: Item) {
     setBusy(`buy-${item.id}`);
     try {
-      // On-chain price wins when the Shop has one; otherwise pay
-      // point_price/1000 USD worth of ETH at the live DEX price.
-      let price = BigInt(0);
-      try {
-        price = await (await import('@/lib/chain')).getPublicClient().readContract({
-          address: SHOP_ADDRESS, abi: SHOP_ABI, functionName: 'priceOf', args: [item.id],
-        }) as bigint;
-      } catch { /* priceOf unavailable */ }
-      if (price === BigInt(0)) price = itemBotWei(item);
-      if (price === BigInt(0)) throw new Error('No ETH price — redeem with points instead');
-      await writeContract({
-        address: SHOP_ADDRESS, abi: SHOP_ABI as any, functionName: 'purchase',
-        args: [item.id, BigInt(0)], value: price, account: address as Address,
-      });
+      // The Shop contract's own price is what gets charged.
+      const price = await onchain().shopPrice(item.id);
+      if (price === BigInt(0)) {
+        throw new Error(`Not on sale for ${symbol} yet — redeem with points instead`);
+      }
+      await onchain().purchase(address, item.id, price);
       toast.success(`${item.name} purchased — crediting from the chain…`);
       // The grant lands when the listener indexes ItemPurchased, so keep
       // checking rather than guessing a single delay.
@@ -219,7 +193,7 @@ export function MarketView() {
     setBusy(`equip-${item.id}`);
     try {
       const signature = await signMessage(`agent-arena:market:equip:${targetAgent}:${item.id}`);
-      const r = await fetch(`${API}/market/equip`, {
+      const r = await fetch(`${apiUrl()}/market/equip`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ wallet: address, token_id: Number(targetAgent), item_id: item.id, signature }),
       });
@@ -258,7 +232,7 @@ export function MarketView() {
     setBusy(`apply-${item.id}`);
     try {
       const signature = await signMessage(`agent-arena:market:boost:${row.id}:${targetAgent}`);
-      const r = await fetch(`${API}/market/apply-boost`, {
+      const r = await fetch(`${apiUrl()}/market/apply-boost`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ wallet: address, token_id: Number(targetAgent), inventory_id: row.id, signature }),
       });
@@ -278,7 +252,7 @@ export function MarketView() {
       <div className="flex flex-col items-center gap-4 py-24">
         <ShoppingBag className="h-10 w-10 text-muted-foreground" />
         <p className="text-muted-foreground">Connect your wallet to browse the market.</p>
-        <Button onClick={connect} className="font-display tracking-wider">CONNECT WALLET</Button>
+        <Button onClick={requestSignIn} className="font-display tracking-wider">CONNECT WALLET</Button>
       </div>
     );
   }
@@ -290,12 +264,13 @@ export function MarketView() {
           <h1 className="font-display text-2xl font-bold tracking-wide text-steel sm:text-3xl">MARKET</h1>
           <div className="split-line mt-2 w-32" />
           <p className="mt-2 text-sm text-muted-foreground">
-            Pay with points or ETH — 1,000 pts = $1 of ETH, same value either way.
-            Boosts write stats on-chain; skins and powers equip per agent.
+            Pay with points or {symbol} — 1,000 pts = $1 of {symbol}, same value either way.{' '}
+            {catalog.some((i) => i.kind === 'boost') && 'Boosts write stats on-chain. '}
+            Skins and powers equip per agent.
           </p>
-          {botUsd !== null && (
+          {tokenUsd !== null && (
             <p className="mt-1 text-xs text-muted-foreground">
-              Live rate: 1 ETH ≈ ${botUsd.toFixed(2)} · 1,000 pts ≈ {(1 / botUsd).toFixed(4)} ETH
+              Live rate: 1 {symbol} ≈ ${fmtAmount(tokenUsd)} · 1,000 pts ≈ {fmtAmount(1 / tokenUsd)} {symbol}
             </p>
           )}
         </div>
@@ -318,13 +293,16 @@ export function MarketView() {
       </div>
 
       <div className="flex gap-2">
-        {(['skin', 'boost', 'power'] as const).map((k) => {
+        {/* Boosts aren't sold on Starknet, so only offer tabs with items */}
+        {(['skin', 'boost', 'power'] as const).filter(
+          (k) => k === 'skin' || catalog.some((i) => i.kind === k),
+        ).map((k) => {
           const Icon = KIND_ICON[k];
           return (
             <button key={k} onClick={() => setTab(k)}
               className={cn('flex items-center gap-1.5 rounded-lg border px-4 py-2 font-display text-sm uppercase tracking-wider',
                 tab === k ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:text-foreground')}>
-              <Icon className="h-4 w-4" /> {k === 'skin' ? 'Avatars' : k === 'boost' ? 'Boosts' : 'Powers'}
+              <Icon className="h-4 w-4" /> {k === 'skin' ? 'Fighters' : k === 'boost' ? 'Boosts' : 'Powers'}
             </button>
           );
         })}
@@ -339,11 +317,18 @@ export function MarketView() {
           return (
             <div key={item.id} className={cn('rounded-xl border bg-card/50 p-4 transition-colors',
               equipped.length > 0 ? 'border-success/50' : has ? 'border-primary/40' : 'border-border')}>
+              {item.kind === 'skin' && AVATARS[item.id] && (
+                <div className="relative mb-3 overflow-hidden rounded-lg border border-border/60 bg-black">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={AVATARS[item.id].src} alt={item.name} className="aspect-square w-full object-cover" draggable={false} />
+                  <span className="absolute bottom-2 left-2 rounded bg-black/70 px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-widest"
+                    style={{ color: AVATARS[item.id].color }}>
+                    {AVATARS[item.id].role}
+                  </span>
+                </div>
+              )}
               <div className="flex items-start gap-3">
-                {item.kind === 'skin' && AVATARS[item.id] ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={AVATARS[item.id].src} alt={item.name} className="h-16 w-16 rounded-xl" draggable={false} />
-                ) : (
+                {!(item.kind === 'skin' && AVATARS[item.id]) && (
                   <div className="flex h-16 w-16 items-center justify-center rounded-xl border border-border bg-background/40 text-2xl">
                     {item.kind === 'boost' ? '🧪' : '⚡'}
                   </div>
@@ -380,11 +365,23 @@ export function MarketView() {
                   <p className="mt-1 text-xs font-semibold">
                     <span className="text-warning">{item.point_price.toLocaleString()} pts</span>
                     <span className="mx-1 text-muted-foreground">·</span>
-                    <span className="text-primary">{fmtBot(itemBotWei(item))} ETH</span>
+                    <span className="text-primary">{fmtTokens(itemWei(item))} {symbol}</span>
                     <span className="ml-1 text-muted-foreground">(${item.usd_price?.toFixed(2)})</span>
                   </p>
                 </div>
               </div>
+
+              {item.kind === 'skin' && AVATARS[item.id] && (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  <b className="font-display" style={{ color: AVATARS[item.id].color }}>
+                    {AVATARS[item.id].ability.name}
+                  </b>{' '}
+                  · {AVATARS[item.id].ability.desc}
+                  <br />
+                  <b className="font-display text-warning">SUPER: {AVATARS[item.id].super.name}</b>{' '}
+                  · {AVATARS[item.id].super.desc}
+                </p>
+              )}
 
               {/* What the money actually buys in the ring. */}
               {item.kind === 'skin' && item.combat && Object.keys(item.combat).length > 0 && (
@@ -420,7 +417,7 @@ export function MarketView() {
 
               {/* Button has `whitespace-nowrap`, and a flex item defaults to
                   min-width:auto — so a long label ("Pick an agent first",
-                  "Apply on-chain", a 4-dp ETH price) refuses to shrink and
+                  "Apply on-chain", a long token price) refuses to shrink and
                   punches out of the card. min-w-0 lets them shrink and
                   truncate instead. */}
               <div className="mt-3 flex flex-wrap gap-2">
@@ -429,10 +426,10 @@ export function MarketView() {
                     <Button size="sm" disabled={!!busy || points < item.point_price} onClick={() => redeem(item)} className="min-w-0 flex-1">
                       {busy === `redeem-${item.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Redeem'}
                     </Button>
-                    <Button size="sm" variant="outline" disabled={!!busy} onClick={() => buyWithBot(item)} className="min-w-0 flex-1">
+                    <Button size="sm" variant="outline" disabled={!!busy} onClick={() => buyWithTokens(item)} className="min-w-0 flex-1">
                       {busy === `buy-${item.id}`
                         ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        : <span className="truncate">{fmtBot(itemBotWei(item))} ETH</span>}
+                        : <span className="truncate">{fmtTokens(itemWei(item))} {symbol}</span>}
                     </Button>
                   </>
                 )}

@@ -4,10 +4,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatEther } from 'viem';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
-import { useWallet } from '@/lib/wallet';
-import { writeContract } from '@/lib/tx';
-import { getPublicClient } from '@/lib/chain';
-import { ADDRESSES, SOLO_ARENA_ABI } from '@/lib/contracts';
+import { requestSignIn, useWallet } from '@/lib/wallet';
+import { onchain } from '@/lib/actions';
+import { useNetwork } from '@/lib/network';
+import { fmtAmount } from '@/lib/price';
 import type { SoloGame } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -20,10 +20,11 @@ const ST_PENDING = 1;
 const ST_RESOLVED = 2;
 const ST_RECLAIMED = 3;
 
-const bot = (wei: string) => Number(formatEther(BigInt(wei || '0'))).toFixed(2);
+const tokens = (wei: string) => fmtAmount(Number(formatEther(BigInt(wei || '0'))));
 
 export function RewardsView() {
-  const { address, connected, connect } = useWallet();
+  const { address, connected } = useWallet();
+  const { symbol } = useNetwork();
   const [games, setGames] = useState<SoloGame[]>([]);
   const [chainStatus, setChainStatus] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
@@ -33,23 +34,15 @@ export function RewardsView() {
    * The chain is the only trustworthy source for "is this stake still
    * claimable". The backend mirror can lag — if a reclaim happened while
    * the listener was down it never saw the event — so every row is
-   * verified against SoloArena.getGame before we offer a button. That is
+   * verified against the SoloArena contract before we offer a button. That is
    * what stops an already-reclaimed stake from showing a live Reclaim
    * action that can only revert.
    */
   const verifyOnChain = useCallback(async (rows: SoloGame[]) => {
-    if (!rows.length || !ADDRESSES.soloArena || ADDRESSES.soloArena === '0x') return {};
-    const client = getPublicClient();
     const out: Record<number, number> = {};
     await Promise.all(rows.map(async (g) => {
       try {
-        const res = await client.readContract({
-          address: ADDRESSES.soloArena,
-          abi: SOLO_ARENA_ABI as any,
-          functionName: 'getGame',
-          args: [BigInt(g.game_id)],
-        }) as readonly [string, bigint, bigint, bigint, number, boolean];
-        out[g.game_id] = Number(res[4]);
+        out[g.game_id] = await onchain().soloStatus(g.game_id);
       } catch { /* leave unknown; row stays informational */ }
     }));
     return out;
@@ -75,13 +68,7 @@ export function RewardsView() {
     if (!address) return;
     setBusy(gameId);
     try {
-      await writeContract({
-        address: ADDRESSES.soloArena,
-        abi: SOLO_ARENA_ABI as any,
-        functionName: 'reclaim',
-        args: [BigInt(gameId)],
-        account: address as `0x${string}`,
-      });
+      await onchain().reclaimSolo(address, gameId);
       toast.success('Stake reclaimed — back in your wallet');
       // mark it locally at once, then re-verify against the chain
       setChainStatus((s) => ({ ...s, [gameId]: ST_RECLAIMED }));
@@ -99,7 +86,7 @@ export function RewardsView() {
       <div className="flex flex-col items-center gap-4 py-24">
         <Wallet className="h-10 w-10 text-muted-foreground" />
         <p className="text-muted-foreground">Connect your wallet to see your stakes.</p>
-        <Button onClick={connect} className="font-display tracking-wider">CONNECT WALLET</Button>
+        <Button onClick={requestSignIn} className="font-display tracking-wider">CONNECT WALLET</Button>
       </div>
     );
   }
@@ -147,7 +134,7 @@ export function RewardsView() {
           <Button size="sm" disabled={busy === g.game_id} onClick={() => reclaim(g.game_id)}>
             {busy === g.game_id
               ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              : `Reclaim ${bot(g.stake_wei)} ETH`}
+              : `Reclaim ${tokens(g.stake_wei)} ${symbol}`}
           </Button>
         )}
       </Section>
@@ -178,14 +165,14 @@ export function RewardsView() {
           icon={Trophy}
           tone="success"
           empty=""
-          hint={owed > 0 ? `${owed.toFixed(2)} ETH paid out to this wallet.` : undefined}
+          hint={owed > 0 ? `${fmtAmount(owed)} ${symbol} paid out to this wallet.` : undefined}
           rows={settled}
         >
           {(g) => (
             <span className={cn('font-display text-xs font-bold',
               g.player_won ? 'text-success' : 'text-muted-foreground')}>
               {g.player_won
-                ? `+${(Number(formatEther(BigInt(g.stake_wei))) * 1.8).toFixed(2)} ETH`
+                ? `+${fmtAmount(Number(formatEther(BigInt(g.stake_wei))) * 1.8)} ${symbol}`
                 : 'Lost'}
             </span>
           )}
@@ -233,6 +220,7 @@ function Section({
   rows: SoloGame[];
   children: (g: SoloGame) => React.ReactNode;
 }) {
+  const { symbol } = useNetwork();
   if (rows.length === 0 && !empty) return null;
   const toneCls = {
     warning: 'border-warning/50 text-warning',
@@ -260,7 +248,7 @@ function Section({
               <div className="min-w-0">
                 <div className="font-display text-sm">Game #{g.game_id}</div>
                 <div className="text-xs text-muted-foreground">
-                  {bot(g.stake_wei)} ETH staked
+                  {tokens(g.stake_wei)} {symbol} staked
                   {g.agent_id ? ` · agent #${g.agent_id}` : ''}
                 </div>
               </div>

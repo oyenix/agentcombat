@@ -1,12 +1,17 @@
 import type { Address } from 'viem';
+import { baseEnvValid } from './chain';
 
+const addr = (v?: string) => ((baseEnvValid && v) || '0x') as Address;
+
+/** Contracts on Base. Starknet's live in lib/starknet.ts. */
 export const ADDRESSES = {
-  agentNFT: (process.env.NEXT_PUBLIC_AGENT_NFT ?? '0x') as Address,
-  battleArena: (process.env.NEXT_PUBLIC_BATTLE_ARENA ?? '0x') as Address,
-  soloArena: (process.env.NEXT_PUBLIC_SOLO_ARENA ?? '0x') as Address,
-  league: (process.env.NEXT_PUBLIC_LEAGUE ?? '0x') as Address,
-  tournament: (process.env.NEXT_PUBLIC_TOURNAMENT ?? '0x') as Address,
-  marketplace: (process.env.NEXT_PUBLIC_MARKETPLACE ?? '0x') as Address,
+  agentNFT: addr(process.env.NEXT_PUBLIC_AGENT_NFT),
+  battleArena: addr(process.env.NEXT_PUBLIC_BATTLE_ARENA),
+  soloArena: addr(process.env.NEXT_PUBLIC_SOLO_ARENA),
+  league: addr(process.env.NEXT_PUBLIC_LEAGUE),
+  tournament: addr(process.env.NEXT_PUBLIC_TOURNAMENT),
+  marketplace: addr(process.env.NEXT_PUBLIC_MARKETPLACE),
+  shop: addr(process.env.NEXT_PUBLIC_SHOP),
 } as const;
 
 export const AGENT_NFT_ABI = [
@@ -19,6 +24,21 @@ export const AGENT_NFT_ABI = [
       { name: 'personality', type: 'uint8' },
     ],
     outputs: [{ name: 'tokenId', type: 'uint256' }],
+  },
+  {
+    name: 'AgentMinted',
+    type: 'event',
+    anonymous: false,
+    inputs: [
+      { name: 'tokenId', type: 'uint256', indexed: true },
+      { name: 'owner', type: 'address', indexed: true },
+      { name: 'name', type: 'string', indexed: false },
+      { name: 'personality', type: 'uint8', indexed: false },
+      { name: 'attack', type: 'uint16', indexed: false },
+      { name: 'defense', type: 'uint16', indexed: false },
+      { name: 'speed', type: 'uint16', indexed: false },
+      { name: 'intelligence', type: 'uint16', indexed: false },
+    ],
   },
 ] as const;
 
@@ -260,5 +280,18 @@ export const TOURNAMENT_ABI = [
       { name: 'status', type: 'uint8' },
       { name: 'pool', type: 'uint256' },
     ],
+  },
+] as const;
+
+export const SHOP_ABI = [
+  {
+    name: 'purchase', type: 'function', stateMutability: 'payable',
+    inputs: [{ name: 'itemId', type: 'string' }, { name: 'agentId', type: 'uint256' }],
+    outputs: [],
+  },
+  {
+    name: 'priceOf', type: 'function', stateMutability: 'view',
+    inputs: [{ name: '', type: 'string' }],
+    outputs: [{ name: '', type: 'uint128' }],
   },
 ] as const;

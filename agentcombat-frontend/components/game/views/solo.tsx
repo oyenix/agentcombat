@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { parseEther } from 'viem';
-import { useWallet } from '@/lib/wallet';
+import { requestSignIn, useWallet } from '@/lib/wallet';
 import { api, waitForSolo } from '@/lib/api';
-import { writeContract, eventArgs } from '@/lib/tx';
-import { ADDRESSES, SOLO_ARENA_ABI } from '@/lib/contracts';
+import { onchain } from '@/lib/actions';
+import { useNetwork } from '@/lib/network';
+import { fmtAmount } from '@/lib/price';
 import type { Agent, BattleLog, Bot } from '@/lib/types';
 import { AgentCard } from '@/components/game/agent-card';
 import { AgentAvatar } from '@/components/game/agent-avatar';
@@ -17,7 +18,8 @@ import { Bot as BotIcon, Loader2, Coins } from 'lucide-react';
 import { toast } from 'sonner';
 
 export function SoloView() {
-  const { address, connected, connect } = useWallet();
+  const { address, connected } = useWallet();
+  const { symbol } = useNetwork();
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
   const [selected, setSelected] = useState<Agent | null>(null);
   const [bots, setBots] = useState<Bot[]>([]);
@@ -40,22 +42,15 @@ export function SoloView() {
     setLog(null);
     setLastResult(null);
     try {
-      const receipt = await writeContract({
-        address: ADDRESSES.soloArena,
-        abi: SOLO_ARENA_ABI as any,
-        functionName: 'play',
-        args: [BigInt(selected.token_id), BigInt(botId)],
-        value: parseEther(stake || '0'),
-        account: address as `0x${string}`,
-      });
-      const ev = eventArgs<{ gameId: bigint }>(receipt, SOLO_ARENA_ABI as any, 'SoloPlayed');
-      if (!ev) throw new Error('Game event not found');
-      const game = await waitForSolo(Number(ev.gameId));
+      const gameId = await onchain().playSolo(
+        address, selected.token_id, botId, parseEther(stake || '0'));
+      if (gameId === null) throw new Error('Game event not found');
+      const game = await waitForSolo(Number(gameId));
       if (game.moves) setLog(game.moves);
       const staked = Number(stake) > 0;
       setLastResult({
         won: game.player_won,
-        payout: staked && game.player_won ? `${(Number(stake) * 1.8).toFixed(2)} ETH` : '',
+        payout: staked && game.player_won ? `${fmtAmount(Number(stake) * 1.8)} ${symbol}` : '',
       });
     } catch (e: any) {
       toast.error(e?.shortMessage ?? e?.message ?? 'Play failed');
@@ -68,7 +63,7 @@ export function SoloView() {
     return (
       <div className="flex flex-col items-center gap-4 py-24">
         <p className="text-muted-foreground">Connect your wallet to fight the house.</p>
-        <Button onClick={connect} className="font-display tracking-wider">CONNECT WALLET</Button>
+        <Button onClick={requestSignIn} className="font-display tracking-wider">CONNECT WALLET</Button>
       </div>
     );
   }
@@ -78,7 +73,7 @@ export function SoloView() {
       <div>
         <h1 className="font-display text-2xl font-bold tracking-wide sm:text-3xl">SOLO · VS THE HOUSE</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          House bots are real on-chain agents — they gain XP and evolve too. Play free, or stake ETH and win <span className="text-primary font-semibold">1.8x</span> if you beat them.
+          House bots are real on-chain agents — they gain XP and evolve too. Play free, or stake {symbol} and win <span className="text-primary font-semibold">1.8x</span> if you beat them.
         </p>
       </div>
 
@@ -97,7 +92,7 @@ export function SoloView() {
           <div className="flex items-center gap-2 text-sm">
             <Coins className="h-4 w-4 text-muted-foreground" />
             <Input value={stake} onChange={(e) => setStake(e.target.value)} className="h-8 w-24 bg-background/60 text-right" />
-            <span className="text-muted-foreground">ETH stake (0 = free)</span>
+            <span className="text-muted-foreground">{symbol} stake (0 = free)</span>
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -111,7 +106,7 @@ export function SoloView() {
                 </div>
               </div>
               <Button size="sm" disabled={busy !== null || !selected} onClick={() => play(b.token_id)}>
-                {busy === b.token_id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <><BotIcon className="mr-1 h-3.5 w-3.5" /> Fight{Number(stake) > 0 ? ` · ${stake} ETH` : ' free'}</>}
+                {busy === b.token_id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <><BotIcon className="mr-1 h-3.5 w-3.5" /> Fight{Number(stake) > 0 ? ` · ${stake} ${symbol}` : ' free'}</>}
               </Button>
             </div>
           ))}

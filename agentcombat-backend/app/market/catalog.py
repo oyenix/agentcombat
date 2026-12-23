@@ -2,7 +2,7 @@
 
 Achievements are evaluated from data we already track (agents cache,
 battles, solo games, league fixtures). Each grants points once. Points are
-wallet-level currency, spendable in the market alongside ETH purchases.
+wallet-level currency, spendable in the market alongside on-chain purchases.
 
 Item kinds:
 - skin:  cosmetic avatar (equipped per agent, off-chain)
@@ -204,25 +204,24 @@ class ItemDef:
 #   super_gain_mult    how fast the special meter charges        (1.0)
 #
 # Deliberate balance rule: nothing here touches the parry window enough
-# to make timing irrelevant, and the strongest avatars pay for their
-# damage somewhere else (Berserker takes more, Titan swings slower). Skill
-# still beats spend — money buys an edge, not an auto-win.
+# to make timing irrelevant. Skill still beats spend — money buys an edge,
+# not an auto-win.
 #
-# These are not vibes. Every set below was tuned against 1400 simulated
+# These are not vibes. Every set below was tuned against 3200 simulated
 # fights per avatar (bot vs bot, each matchup played from BOTH corners so
 # turn order cancels out and a bare mirror match sits at exactly 50.0%).
 # Measured win rate vs an opponent with no avatar equipped:
 #
-#   Common     600- 800   50-52%   (+0 .. +2)
-#   Uncommon  1000-1200   51-53%   (+1 .. +3)
-#   Rare      1500-2000   52-58%   (+2 .. +8)
-#   Epic      2500-3500   55-61%   (+5 .. +11)
+#   Common     600- 800   51-53%   (+1 .. +3)
+#   Uncommon  1000-1200   51-52%   (+1 .. +2)
+#   Rare      1500-2000   52-55%   (+2 .. +5)
+#   Epic      2500-3500   53-57%   (+3 .. +7)
 #   Legendary      4000      63%   (+13)
 #
 # So the best avatar in the game turns a coin flip into roughly 2:1 — it
-# is felt, and it is worth paying for, but a better player on a Ronin
-# still beats a worse player on a Gold Ranger. If you retune anything
-# here, re-run the harness before shipping; the defensive modifiers
+# is felt, and it is worth paying for, but a better player on Voltex
+# still beats a worse player on Seraph. If you retune anything
+# here, simulate it again before shipping; the defensive modifiers
 # (damage_taken_mult / hp_bonus / block_bonus) compound over a 90s fight
 # and are far stronger per point than they look.
 
@@ -239,75 +238,32 @@ def _tier_for(price: int) -> str:
 
 
 CATALOG: list[ItemDef] = [
-    # ---- skins (human-form avatars; asset = /avatars/{id}.svg) ----
-    # COMMON — a nudge, not an edge (~4% total budget)
-    ItemDef("av_ronin", "skin", "Ronin", "Wandering blade in crimson", 600,
-            combat={"power_mult": 1.022, "crit_bonus": 0.006}),
-    ItemDef("av_guardian", "skin", "Guardian", "Tower-shield sentinel", 600,
-            combat={"damage_taken_mult": 0.992, "block_bonus": 0.010}),
-    ItemDef("av_striker", "skin", "Striker", "Bare-knuckle brawler", 600,
-            combat={"windup_mult": 0.982, "power_mult": 1.015}),
-    ItemDef("av_mystic", "skin", "Mystic", "Mind over muscle", 800,
-            combat={"regen_mult": 1.040, "crit_bonus": 0.010, "power_mult": 1.008}),
-    ItemDef("av_captain", "skin", "Captain", "Decorated arena veteran", 800,
-            combat={"hp_bonus": 3, "power_mult": 1.012}),
-
-    # UNCOMMON — one clear strength each (~7%)
-    ItemDef("av_shadow", "skin", "Shadow", "Seen only when striking", 1000,
-            combat={"windup_mult": 0.972, "crit_bonus": 0.016, "power_mult": 1.012}),
-    ItemDef("av_valkyrie", "skin", "Valkyrie", "Spear of the north", 1000,
-            combat={"power_mult": 1.022, "hp_bonus": 3}),
-    ItemDef("av_monk", "skin", "Monk", "A hundred parries a day", 1000,
-            combat={"parry_bonus_ms": 32, "block_bonus": 0.028, "hp_bonus": 2}),
-    ItemDef("av_cyber", "skin", "Cyber Duelist", "Neon augmented fighter", 1200,
-            combat={"crit_bonus": 0.018, "super_gain_mult": 1.08, "power_mult": 1.012}),
-
-    # ---- new additions pack (mid-high tier) ----
-    # RARE — a real archetype, with real trade-offs (~11%)
-    ItemDef("av_phantom",   "skin", "Phantom",   "Purple void ghost. Strikes from the abyss.",             1500,
-            combat={"windup_mult": 0.965, "crit_bonus": 0.018, "super_gain_mult": 1.06,
-                    "power_mult": 1.010}),
-    ItemDef("av_berserker", "skin", "Berserker", "Blazing orange rage fighter. High-ATK playstyle.",       1500,
-            # glass cannon: hits hardest in its tier, but takes 3% more
-            combat={"power_mult": 1.040, "damage_taken_mult": 1.018, "super_gain_mult": 1.08}),
-    ItemDef("av_specter",   "skin", "Specter",   "Neon-green matrix hacker. High-INT tactical mind.",      1800,
-            combat={"crit_bonus": 0.024, "regen_mult": 1.060, "parry_bonus_ms": 24,
-                    "power_mult": 1.015}),
-    ItemDef("av_tempest",   "skin", "Tempest",   "Cyan lightning elemental. Built for pure speed.",        1800,
-            combat={"windup_mult": 0.950, "regen_mult": 1.050, "crit_bonus": 0.008}),
-    ItemDef("av_ironclad",  "skin", "Ironclad",  "Silver/gunmetal tank. DEF-heavy and immovable.",         2000,
-            # pays for its armour in swing speed
-            combat={"damage_taken_mult": 0.990, "block_bonus": 0.022, "hp_bonus": 4, "windup_mult": 1.015}),
-    ItemDef("av_oracle",    "skin", "Oracle",    "Purple psychic seer. Sees your next move already.",      2000,
-            combat={"parry_bonus_ms": 40, "crit_bonus": 0.022, "super_gain_mult": 1.10,
-                    "power_mult": 1.015}),
-    ItemDef("av_warlord",   "skin", "Warlord",   "Gold-trimmed armored commander. Prestige tournament feel.", 2000,
-            combat={"power_mult": 1.030, "hp_bonus": 4, "block_bonus": 0.020}),
-    ItemDef("av_champion", "skin", "Champion", "Golden crown of the arena", 2000,
-            combat={"power_mult": 1.028, "damage_taken_mult": 0.985, "hp_bonus": 4}),
-
-    # EPIC — tournament-grade (~15%)
-    ItemDef("av_ranger_red",  "skin", "Red Ranger",  "Bold sentai front-liner. Aggressive and fearless.",         2500,
-            combat={"power_mult": 1.050, "windup_mult": 0.970, "crit_bonus": 0.020}),
-    ItemDef("av_ranger_blue", "skin", "Blue Ranger",  "Cool-headed sentai tactician. Calm under pressure.",        2500,
-            combat={"damage_taken_mult": 0.972, "parry_bonus_ms": 38, "regen_mult": 1.060,
-                    "hp_bonus": 6}),
-    ItemDef("av_blaze",       "skin", "Blaze",        "Red-hot flame hero. Burns brighter than the rest.",         3000,
-            combat={"power_mult": 1.048, "crit_bonus": 0.026, "super_gain_mult": 1.08}),
-    ItemDef("av_volt",        "skin", "Volt",         "Blue/yellow electric speedster. Lightning reflexes.",       3000,
-            combat={"windup_mult": 0.945, "crit_bonus": 0.024, "regen_mult": 1.050,
-                    "power_mult": 1.015}),
-    ItemDef("av_nova",        "skin", "Nova",         "Cosmic energy warrior. Tactical and unstoppable.",          3500,
-            # the super-meter specialist: charges its special fastest
-            combat={"crit_bonus": 0.042, "super_gain_mult": 1.25, "parry_bonus_ms": 30,
-                    "power_mult": 1.030}),
-    ItemDef("av_titan",       "skin", "Titan",        "Hulking green tank. Immovable. Unbreakable.",               3500,
-            combat={"damage_taken_mult": 0.982, "hp_bonus": 6, "block_bonus": 0.030, "windup_mult": 1.020}),
-
-    # LEGENDARY — best-in-slot everywhere, priced accordingly (~20%)
-    ItemDef("av_ranger_gold", "skin", "Gold Ranger",  "Elite prestige variant. Reserved for tournament legends.",  4000,
-            combat={"power_mult": 1.048, "damage_taken_mult": 0.975, "windup_mult": 0.972,
-                    "crit_bonus": 0.026, "super_gain_mult": 1.12, "hp_bonus": 6}),
+    # ---- fighters (art: frontend/public/fighters and /avatars, both made by
+    #      frontend/scripts/build_fighters.py) ----
+    ItemDef("av_voltex", "skin", "Voltex", "Speedster. Fast hands, first to land.", 600,
+            combat={"windup_mult": 0.980, "power_mult": 1.010}),
+    ItemDef("av_titan", "skin", "Titan", "Tank. Heavy armour that shrugs off hits.", 800,
+            combat={"damage_taken_mult": 0.984, "block_bonus": 0.015, "hp_bonus": 2}),
+    ItemDef("av_kensei", "skin", "Kensei", "Duelist. Ring blades and a patient parry.", 1000,
+            combat={"power_mult": 1.020, "parry_bonus_ms": 16}),
+    ItemDef("av_toxin", "skin", "Toxin", "Debuffer. Never runs out of fuel.", 1200,
+            combat={"regen_mult": 1.050, "crit_bonus": 0.012, "power_mult": 1.014}),
+    ItemDef("av_rageon", "skin", "Rageon", "Bruiser. Hits hard, but takes more too.", 1500,
+            combat={"power_mult": 1.044, "damage_taken_mult": 1.014, "super_gain_mult": 1.08}),
+    ItemDef("av_orion", "skin", "Orion", "Sniper. Finds the weak spot more often.", 1500,
+            combat={"crit_bonus": 0.030, "power_mult": 1.020}),
+    ItemDef("av_nyx", "skin", "Nyx", "Assassin. Quick blades and brutal criticals.", 1800,
+            combat={"windup_mult": 0.965, "crit_bonus": 0.020, "power_mult": 1.012}),
+    ItemDef("av_frostblade", "skin", "Frostblade", "Control. Ice guard with a wide parry.", 2000,
+            combat={"parry_bonus_ms": 30, "damage_taken_mult": 0.985, "power_mult": 1.018, "block_bonus": 0.015}),
+    ItemDef("av_nexus", "skin", "Nexus", "Strategist. Reads the fight and outlasts it.", 2500,
+            combat={"damage_taken_mult": 0.972, "parry_bonus_ms": 38, "regen_mult": 1.060, "hp_bonus": 4}),
+    ItemDef("av_vixen", "skin", "Vixen", "Enchanter. Charges the super fastest of all.", 3000,
+            combat={"crit_bonus": 0.036, "super_gain_mult": 1.25, "parry_bonus_ms": 24, "power_mult": 1.030}),
+    ItemDef("av_zenith", "skin", "Zenith", "Balanced fighter. Strong everywhere, weak nowhere.", 3500,
+            combat={"power_mult": 1.054, "damage_taken_mult": 0.962, "windup_mult": 0.972, "crit_bonus": 0.024, "super_gain_mult": 1.10}),
+    ItemDef("av_seraph", "skin", "Seraph", "Support. The winged legend of the arena.", 4000,
+            combat={"power_mult": 1.062, "damage_taken_mult": 0.958, "windup_mult": 0.968, "crit_bonus": 0.030, "super_gain_mult": 1.18, "hp_bonus": 7}),
 
     # ---- boosts (on-chain, permanent) ----
     ItemDef("boost_str", "boost", "Strength Serum", "+5 ATK on-chain", 800, boost=(5, 0, 0, 0)),
@@ -390,8 +346,8 @@ def avatar_power_rating(item: ItemDef) -> int:
 
 # --------------------------------------------------------------- pricing
 # Exchange rule: 1000 points == 1 USD. Every item is therefore worth
-# point_price/1000 USD, payable either in points or in ETH at the current
-# ETH/USD price (chain/eth_price.py). Minimum item price is 0.6 USD.
+# point_price/1000 USD, payable either in points or in the network's token (ETH/STRK) at the
+# current USD price. Minimum item price is 0.6 USD.
 
 POINTS_PER_USD = 1000
 MIN_ITEM_USD = 0.6
@@ -404,9 +360,9 @@ def usd_price(item: ItemDef) -> float:
     return item.point_price / POINTS_PER_USD
 
 
-def bot_price_wei(item: ItemDef, bot_usd: float) -> int:
-    """Price in ETH wei for the same USD value the points represent."""
-    if bot_usd <= 0:
+def token_price_wei(item: ItemDef, token_usd: float) -> int:
+    """Price in token base units (18 decimals) for the same USD value the points represent."""
+    if token_usd <= 0:
         return 0
-    return int(round(usd_price(item) / bot_usd * 10**18))
+    return int(round(usd_price(item) / token_usd * 10**18))
 

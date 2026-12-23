@@ -1,6 +1,6 @@
 """The game loop, v2.
 
-Watches Base Sepolia for:
+Watches Base for:
 - ChallengeAccepted / QuickMatchStarted -> resolve the battle:
   fetch on-chain stats (incl. evolution tier), load head-to-head memory,
   run the deterministic simulation from the on-chain seed, sign the result
@@ -9,7 +9,8 @@ Watches Base Sepolia for:
 - TournamentStarted -> derive the bracket from the on-chain seed, simulate
   every match, submit the signed podium, persist the full bracket record.
 
-Base Sepolia: 0.75s blocks, ~0.9s finality — battles resolve in seconds.
+Base: ~2s blocks — battles resolve in seconds. Starknet has its own loop
+in starknet_listener.py and shares the DB writes defined here.
 """
 
 from __future__ import annotations
@@ -32,7 +33,8 @@ from ..engine.simulator import simulate
 from ..engine.tournament import bracket_hash, run_tournament
 from ..market.catalog import ITEM_BY_ID
 from ..models import (AgentCache, Battle, Fixture, InventoryItem,
-                      LeagueRecord, SoloGame, TournamentRecord)
+                      LeagueRecord, ProcessedEvent, SoloGame,
+                      TournamentRecord)
 from .client import get_contracts, get_w3
 from .signer import moves_hash
 
@@ -121,14 +123,7 @@ def _send_tx(w3: Web3, fn, *, wait: bool = True, timeout: int = 90) -> str:
     return hex_hash
 
 
-async def _sync_agent_record(db, token_id: int, won: bool, log_: dict, opp_pts: int):
-    agent = await db.get(AgentCache, token_id)
-    if agent is None:
-        return 1000
-    return agent
-
-
-async def _apply_result(battle_log: dict, winner_id: int, loser_id: int) -> None:
+async def apply_result(winner_id: int, loser_id: int) -> None:
     async with SessionLocal() as db:
         w = await db.get(AgentCache, winner_id)
         l = await db.get(AgentCache, loser_id)
@@ -139,6 +134,69 @@ async def _apply_result(battle_log: dict, winner_id: int, loser_id: int) -> None
             w.wins += 1
             l.losses += 1
             await db.commit()
+
+
+async def save_battle(battle_id: int, agent_a: int, agent_b: int, seed: int,
+                      battle_log: dict, m_hash: bytes, tx_hash: str) -> None:
+    async with SessionLocal() as db:
+        battle = await db.get(Battle, battle_id) or Battle(
+            battle_id=battle_id, agent_a=agent_a, agent_b=agent_b
+        )
+        battle.seed = str(seed)
+        battle.status = "resolved"
+        battle.winner_agent = battle_log["winner"]
+        battle.moves = battle_log
+        battle.moves_hash = m_hash.hex()
+        battle.tx_hash = tx_hash
+        battle.resolved_at = datetime.now(timezone.utc)
+        db.add(battle)
+        await db.commit()
+
+
+async def save_tournament(tid: int, bracket_seed: int, entrant_ids: list[int],
+                          record: dict, b_hash: bytes, tx_hash: str) -> None:
+    async with SessionLocal() as db:
+        rec = await db.get(TournamentRecord, tid) or TournamentRecord(
+            tournament_id=tid
+        )
+        rec.status = "resolved"
+        rec.bracket_seed = str(bracket_seed)
+        rec.entrants = list(entrant_ids)
+        rec.bracket = record
+        rec.bracket_hash = b_hash.hex()
+        rec.podium = record["podium"]
+        rec.tx_hash = tx_hash
+        rec.resolved_at = datetime.now(timezone.utc)
+        db.add(rec)
+        await db.commit()
+
+
+async def grant_purchase(buyer: str, item_id: str, event_key: str) -> None:
+    """Credit a Shop purchase exactly once per on-chain event."""
+    item = ITEM_BY_ID.get(item_id)
+    async with SessionLocal() as db:
+        if await db.get(ProcessedEvent, event_key):
+            return
+        db.add(ProcessedEvent(key=event_key))
+        # Skins/powers are one-per-wallet (same rule as /market/redeem's
+        # points path). A purchase can't be undone on-chain, but it must not
+        # grant a second copy. Boosts are consumable and stack freely.
+        owned = None
+        if item is not None and item.kind != "boost":
+            owned = (await db.execute(
+                select(InventoryItem).where(
+                    InventoryItem.wallet == buyer,
+                    InventoryItem.item_id == item_id,
+                ).limit(1)
+            )).scalars().first()
+        if owned is None:
+            db.add(InventoryItem(wallet=buyer, item_id=item_id, source="token"))
+        await db.commit()
+    if owned is None:
+        log.info("Shop purchase granted: %s -> %s", item_id, buyer)
+    else:
+        log.warning("Shop purchase for %s already owned by %s — refund needed, "
+                    "not granting a duplicate", item_id, buyer)
 
 
 async def resolve_battle(
@@ -168,21 +226,10 @@ async def resolve_battle(
         w3, arena.functions.submitResult(battle_id, winner, m_hash)
     )
 
-    async with SessionLocal() as db:
-        battle = await db.get(Battle, battle_id) or Battle(
-            battle_id=battle_id, agent_a=agent_a_id, agent_b=agent_b_id
-        )
-        battle.seed = str(seed)
-        battle.status = "resolved"
-        battle.winner_agent = winner
-        battle.moves = battle_log
-        battle.moves_hash = m_hash.hex()
-        battle.tx_hash = tx_hash
-        battle.resolved_at = datetime.now(timezone.utc)
-        db.add(battle)
-        await db.commit()
-
-    await _apply_result(battle_log, winner, loser)
+    await save_battle(
+        battle_id, agent_a_id, agent_b_id, seed, battle_log, m_hash, tx_hash
+    )
+    await apply_result(winner, loser)
     log.info("Battle %s: winner #%s (tx %s)", battle_id, winner, tx_hash)
 
 
@@ -211,21 +258,7 @@ async def resolve_tournament(w3, nft, tournament, tid: int, bracket_seed: int):
         ),
     )
 
-    async with SessionLocal() as db:
-        rec = await db.get(TournamentRecord, tid) or TournamentRecord(
-            tournament_id=tid
-        )
-        rec.status = "resolved"
-        rec.bracket_seed = str(bracket_seed)
-        rec.entrants = list(entrant_ids)
-        rec.bracket = record
-        rec.bracket_hash = b_hash.hex()
-        rec.podium = podium
-        rec.tx_hash = tx_hash
-        rec.resolved_at = datetime.now(timezone.utc)
-        db.add(rec)
-        await db.commit()
-
+    await save_tournament(tid, bracket_seed, entrant_ids, record, b_hash, tx_hash)
     log.info("Tournament %s podium: %s (tx %s)", tid, podium, tx_hash)
 
 
@@ -434,10 +467,14 @@ async def sweep_stale_solo(w3, nft, solo) -> None:
 
 
 async def open_league(league_contract, league_id: int, seed: int) -> None:
-    """LeagueActivated: mirror the room and generate everyone's fixtures."""
     room = league_contract.functions.rooms(league_id).call()
     entrant_ids = league_contract.functions.getEntrants(league_id).call()
+    await save_league(league_id, seed, room[3], room[4], entrant_ids)
 
+
+async def save_league(league_id: int, seed: int, start_time: int, end_time: int,
+                      entrant_ids: list[int]) -> None:
+    """LeagueActivated: mirror the room and generate everyone's fixtures."""
     async with SessionLocal() as db:
         if await db.get(LeagueRecord, league_id):
             return
@@ -446,8 +483,8 @@ async def open_league(league_contract, league_id: int, seed: int) -> None:
                 league_id=league_id,
                 status="active",
                 seed=str(seed),
-                start_time=room[3],
-                end_time=room[4],
+                start_time=start_time,
+                end_time=end_time,
                 entrants=list(entrant_ids),
             )
         )
@@ -465,9 +502,12 @@ async def open_league(league_contract, league_id: int, seed: int) -> None:
              league_id, len(entrant_ids), len(entrant_ids) * (len(entrant_ids) - 1))
 
 
-async def finalize_ended_leagues(w3, league_contract) -> None:
+async def finalize_ended_leagues(submit) -> None:
     """Any active league past its end time: forfeit unplayed fixtures,
-    compute the table, submit signed standings, trigger payouts."""
+    compute the table, submit standings, trigger payouts.
+
+    `submit(league_id, top3, standings_hash)` sends the on-chain tx and
+    returns its hash — the only part that differs per network."""
     from sqlalchemy import select
 
     now = int(datetime.now(timezone.utc).timestamp())
@@ -515,12 +555,7 @@ async def finalize_ended_leagues(w3, league_contract) -> None:
             s_hash = standings_hash(record)
             top3 = [standings[i]["agent"] for i in range(3)]
 
-            tx_hash = _send_tx(
-                w3,
-                league_contract.functions.submitStandings(
-                    league_id, *top3, s_hash
-                ),
-            )
+            tx_hash = await submit(league_id, top3, s_hash)
             rec = await db.get(LeagueRecord, league_id)
             rec.status = "resolved"
             rec.standings = standings
@@ -673,6 +708,13 @@ async def run_listener() -> None:
         return
 
     w3 = get_w3()
+    if w3.eth.chain_id != s.chain_id:
+        log.critical(
+            "RPC_URL is chain %s but CHAIN_ID is %s — listener disabled. Use "
+            "84532 (Base Sepolia) or 8453 (Base) with a matching RPC.",
+            w3.eth.chain_id, s.chain_id,
+        )
+        return
     nft, arena, tournament, league, solo, shop = get_contracts(w3)
     await _verify_game_server(w3, arena, solo)
     last_block = w3.eth.block_number
@@ -683,7 +725,7 @@ async def run_listener() -> None:
             current = w3.eth.block_number
             if current > last_block:
                 # Never ask for more than the RPC's eth_getLogs window. A
-                # backlog bigger than that (backend down ~1h at 0.75s/block)
+                # backlog bigger than that (e.g. after a restart or RPC outage)
                 # would otherwise make every tick throw before it can bump
                 # last_block, wedging the listener for good. Catch up a
                 # chunk per tick instead.
@@ -740,45 +782,21 @@ async def run_listener() -> None:
                             ev["args"]["leagueId"],
                             ev["args"]["seed"],
                         )
-                    await finalize_ended_leagues(w3, league)
+
+                    async def submit(league_id, top3, s_hash):
+                        return _send_tx(w3, league.functions.submitStandings(
+                            league_id, *top3, s_hash))
+
+                    await finalize_ended_leagues(submit)
 
                 if shop is not None:
                     for ev in shop.events.ItemPurchased().get_logs(
                         from_block=frm, to_block=to
                     ):
-                        buyer = ev["args"]["buyer"].lower()
-                        item_id = ev["args"]["itemId"]
-                        catalog_item = ITEM_BY_ID.get(item_id)
-                        async with SessionLocal() as db:
-                            # Skins/powers are one-per-wallet (same rule as
-                            # /market/redeem's points path) — a purchase()
-                            # tx on-chain can't be "undone", but we must
-                            # not grant a second copy of the same skin/
-                            # power just because the buyer paid twice.
-                            # Boosts are consumable and stack freely.
-                            dup = False
-                            if catalog_item is not None and catalog_item.kind != "boost":
-                                existing = (
-                                    await db.execute(
-                                        select(InventoryItem).where(
-                                            InventoryItem.wallet == buyer,
-                                            InventoryItem.item_id == item_id,
-                                        ).limit(1)
-                                    )
-                                ).scalars().first()
-                                dup = existing is not None
-                            if dup:
-                                log.warning(
-                                    "Shop purchase for %s already owned by %s — "
-                                    "refund needed, not granting a duplicate",
-                                    item_id, buyer,
-                                )
-                                continue
-                            db.add(InventoryItem(
-                                wallet=buyer, item_id=item_id, source="bot",
-                            ))
-                            await db.commit()
-                        log.info("Shop purchase granted: %s -> %s", item_id, buyer)
+                        await grant_purchase(
+                            ev["args"]["buyer"].lower(), ev["args"]["itemId"],
+                            f"{ev['transactionHash'].to_0x_hex()}:{ev['logIndex']}",
+                        )
 
                 if tournament is not None:
                     for ev in tournament.events.TournamentStarted().get_logs(

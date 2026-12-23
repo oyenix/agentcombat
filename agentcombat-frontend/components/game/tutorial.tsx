@@ -1,8 +1,9 @@
 'use client';
 
+import { useNetwork } from '@/lib/network';
 import { cn } from '@/lib/utils';
 import type { FighterSnap } from '@/lib/combat-client';
-import { Check, ChevronRight, Shield, Swords, Flame, Gauge } from 'lucide-react';
+import { Check, ChevronRight, Shield, Swords, Flame, Gauge, ChevronsUp, MoveHorizontal, Sparkles } from 'lucide-react';
 
 /**
  * The training curriculum.
@@ -15,7 +16,7 @@ import { Check, ChevronRight, Shield, Swords, Flame, Gauge } from 'lucide-react'
  * window.
  */
 
-export type Highlight = 'atk' | 'atk-hold' | 'def' | 'super' | null;
+export type Highlight = 'move' | 'jump' | 'atk' | 'atk-hold' | 'def' | 'super' | 'skill' | null;
 
 export interface Lesson {
   id: string;
@@ -42,11 +43,33 @@ const mine = (e: any) => e.who === 0;
 
 export const LESSONS: Lesson[] = [
   {
+    id: 'move',
+    title: 'Move',
+    instruction: 'HOLD an arrow button to walk forward or back.',
+    detail:
+      'Strikes only land when you are close enough. Step in to attack, step back to make theirs miss.',
+    highlight: 'move',
+    icon: MoveHorizontal,
+    need: 1,
+    match: (e) => mine(e) && e.kind === 'move' && e.dir !== 0,
+  },
+  {
+    id: 'jump',
+    title: 'Jump',
+    instruction: 'TAP the JUMP button.',
+    detail:
+      'A punch passes under you while you are in the air. Kicks and supers still catch you, and you cannot block or attack until you land.',
+    highlight: 'jump',
+    icon: ChevronsUp,
+    need: 1,
+    match: (e) => mine(e) && e.kind === 'jump',
+  },
+  {
     id: 'light',
     title: 'Light attack',
     instruction: 'TAP the ATK button.',
     detail:
-      'A quick jab. Short wind-up, small damage, cheap on stamina. This is your bread and butter — it lands before most opponents can react.',
+      'A quick stretching punch. Short wind-up, small damage, cheap on stamina. This is your bread and butter — it lands before most opponents can react.',
     highlight: 'atk',
     icon: Swords,
     need: 2,
@@ -58,11 +81,21 @@ export const LESSONS: Lesson[] = [
     title: 'Heavy attack',
     instruction: 'HOLD ATK for about half a second, then release.',
     detail:
-      'Roughly double the damage, but a much longer wind-up — the enemy can see it coming and block or parry it. Use it when they are staggered, exhausted, or recovering.',
+      'A long kick. Roughly double the damage, but a much longer wind-up — the enemy can see it coming and block or parry it. Use it when they are staggered, exhausted, or recovering.',
     highlight: 'atk-hold',
     icon: Swords,
     need: 1,
     match: (e) => mine(e) && e.kind === 'windup' && e.attack === 'heavy',
+  },
+  {
+    id: 'skill',
+    title: 'Skill',
+    instruction: 'TAP the SKILL button.',
+    detail: 'Every fighter has one move nobody else has. It recharges after each use.',
+    highlight: 'skill',
+    icon: Sparkles,
+    need: 1,
+    match: (e) => mine(e) && e.kind === 'skill',
   },
   {
     id: 'block',
@@ -140,13 +173,14 @@ export function TutorialCoach({
   paused: boolean;
   onFinish: () => void;
 }) {
+  const { symbol } = useNetwork();
   if (state.done) {
     return (
       <div className="pointer-events-auto absolute left-1/2 top-14 z-30 w-[min(92%,30rem)] -translate-x-1/2 rounded-xl border-2 border-success bg-background/95 p-4 text-center backdrop-blur">
         <div className="font-pixel pixel-text text-sm text-success">TRAINING COMPLETE</div>
         <p className="mt-2 text-xs text-muted-foreground">
           You know every control in the game. Ranked fights earn points, XP and — if
-          you stake — ETH.
+          you stake — {symbol}.
         </p>
         <button onClick={onFinish}
           className="mt-3 rounded-lg border border-success/60 bg-success/15 px-4 py-1.5 font-display text-xs font-bold tracking-widest text-success">

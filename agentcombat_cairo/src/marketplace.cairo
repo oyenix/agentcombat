@@ -17,8 +17,8 @@ pub trait IMarketplace<T> {
     fn fee_recipient(self: @T) -> ContractAddress;
 }
 
-/// Fixed-price listings for Agent NFTs, paid in BOT (ERC20).
-/// Approval-based (no escrow). Buyer must approve this contract for `price` BOT.
+/// Fixed-price listings for Agent NFTs, paid in STRK (ERC20).
+/// Approval-based (no escrow). Buyer must approve this contract for `price` STRK.
 #[starknet::contract]
 pub mod Marketplace {
     use core::num::traits::Zero;

@@ -12,6 +12,8 @@ import { Button } from '@/components/ui/button';
 import { Star } from 'lucide-react';
 import { Zap, Swords, Trophy, Home, Plus, Dumbbell, LogOut, Wallet, Users, Medal, Flame, Award, ShoppingBag, Menu, Coins, BookOpen, KeyRound } from 'lucide-react';
 import { Toaster } from 'sonner';
+import { NetworkSwitcher } from '@/components/game/network-switcher';
+import { useNetwork } from '@/lib/network';
 import { SignInSheet, PinGate } from '@/components/game/wallet-gate';
 
 const NAV_ITEMS: { href: string; label: string; icon: React.ElementType }[] = [
@@ -53,6 +55,7 @@ function useIsMobile() {
 
 export function NavShell({ children }: { children: React.ReactNode }) {
   const { connected, address, connect, connecting, disconnect, mode, unlocked, hasPin } = useWallet();
+  const { label } = useNetwork();
   const pathname = usePathname();
   const [points, setPoints] = useState<number | null>(null);
   const isMobile = useIsMobile();
@@ -87,8 +90,13 @@ export function NavShell({ children }: { children: React.ReactNode }) {
   // here, so every call site gets the prompt without knowing about it.
   useEffect(() => {
     const onLocked = () => setShowPin(true);
+    const onSignIn = () => setShowSignIn(true);
     window.addEventListener('agent-arena:wallet-locked', onLocked);
-    return () => window.removeEventListener('agent-arena:wallet-locked', onLocked);
+    window.addEventListener('agent-arena:sign-in', onSignIn);
+    return () => {
+      window.removeEventListener('agent-arena:wallet-locked', onLocked);
+      window.removeEventListener('agent-arena:sign-in', onSignIn);
+    };
   }, []);
   const openMenu = () => setShowMenu(true);
 
@@ -130,6 +138,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
             <img src="/logo.png" alt="" className="h-8 w-8" draggable={false} />
           </Link>
           <div className="flex items-center gap-2">
+            <NetworkSwitcher />
             {points !== null && (
               <div className="split-ring flex items-center gap-1 rounded-lg px-2 py-1 font-display text-[11px] font-bold text-warning">
                 <Star className="h-3 w-3" /> {points.toLocaleString()}
@@ -210,7 +219,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
 
       <header className="sticky top-0 z-40 border-b border-border/60 glass">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2.5">
+          <Link href="/" className="flex shrink-0 items-center gap-2.5">
             <img
               src="/logo.png"
               alt=""
@@ -223,7 +232,9 @@ export function NavShell({ children }: { children: React.ReactNode }) {
             </span>
           </Link>
 
-          <nav className="hidden items-center gap-1 md:flex">
+          {/* 14 links don't fit: scroll them, so the network and wallet
+              controls on the right always stay on screen */}
+          <nav className="mx-3 hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] md:flex">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = isActive(pathname, item.href);
@@ -232,7 +243,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    'flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-all',
+                    'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-all',
                     active
                       ? 'bg-primary/15 text-primary'
                       : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
@@ -245,7 +256,8 @@ export function NavShell({ children }: { children: React.ReactNode }) {
             })}
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
+            <NetworkSwitcher />
             {connected ? (
               <div className="flex items-center gap-2">
                 {points !== null && (
@@ -298,7 +310,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
       <footer className="relative z-10 border-t border-border/40 py-6 text-center text-xs text-muted-foreground">
         <img src="/logo.png" alt="" className="mx-auto mb-2 h-6 w-6 opacity-60" draggable={false} />
         <div className="split-line mx-auto mb-3 w-24 opacity-70" />
-        Agent Combat — Autonomous AI agents competing on Base Sepolia
+        Agent Combat — Autonomous AI agents competing on {label}
       </footer>
     </div>
   );

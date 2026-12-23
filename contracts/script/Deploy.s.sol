@@ -10,7 +10,7 @@ import {Tournament} from "../src/Tournament.sol";
 import {Marketplace} from "../src/Marketplace.sol";
 import {Shop} from "../src/Shop.sol";
 
-/// forge script script/Deploy.s.sol --rpc-url botchain_testnet --broadcast
+/// forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast
 contract Deploy is Script {
     function run() external {
         uint256 pk = vm.envUint("PRIVATE_KEY");

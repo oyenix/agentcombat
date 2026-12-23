@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { parseEther } from 'viem';
-import { useWallet } from '@/lib/wallet';
+import { requestSignIn, useWallet } from '@/lib/wallet';
 import { api } from '@/lib/api';
-import { writeContract } from '@/lib/tx';
-import { ADDRESSES, TOURNAMENT_ABI } from '@/lib/contracts';
+import { onchain } from '@/lib/actions';
+import { useNetwork } from '@/lib/network';
 import type { Agent, TournamentInfo } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,7 +17,8 @@ import { Medal, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 export function TournamentsView() {
-  const { address, connected, connect } = useWallet();
+  const { address, connected } = useWallet();
+  const { symbol } = useNetwork();
   const [tournaments, setTournaments] = useState<TournamentInfo[]>([]);
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
   const [enterId, setEnterId] = useState('');
@@ -34,21 +35,15 @@ export function TournamentsView() {
   }, [connected, address]);
 
   async function enter() {
-    if (!connected) return connect();
+    if (!connected) return requestSignIn();
     if (!enterId || !enterAgent) return toast.error('Tournament ID and agent required');
     setBusy(true);
     try {
-      await writeContract({
-        address: ADDRESSES.tournament,
-        abi: TOURNAMENT_ABI as any,
-        functionName: 'enter',
-        args: [BigInt(enterId), BigInt(enterAgent)],
-        value: parseEther(enterFee || '0'),
-        account: address as `0x${string}`,
-      });
+      await onchain().enterTournament(
+        address, BigInt(enterId), Number(enterAgent), parseEther(enterFee || '0'));
       toast.success(`Entered tournament #${enterId} — bracket runs automatically after registration closes`);
     } catch (e: any) {
-      toast.error(e?.shortMessage ?? 'Entry failed — check ID and entry fee');
+      toast.error(e?.shortMessage ?? e?.message ?? 'Entry failed — check ID and entry fee');
     } finally {
       setBusy(false);
     }
@@ -70,7 +65,7 @@ export function TournamentsView() {
         <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">ID</label>
             <Input value={enterId} onChange={(e) => setEnterId(e.target.value)} placeholder="1" className="bg-background/60" /></div>
-          <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Fee (ETH)</label>
+          <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Fee ({symbol})</label>
             <Input value={enterFee} onChange={(e) => setEnterFee(e.target.value)} className="bg-background/60" /></div>
           <div className="space-y-1"><label className="text-xs uppercase tracking-wider text-muted-foreground">Agent</label>
             <Select value={enterAgent} onValueChange={setEnterAgent}>

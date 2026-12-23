@@ -16,7 +16,7 @@ pub struct Battle {
     pub agent_b: u256,
     pub player_a: ContractAddress,
     pub player_b: ContractAddress,
-    pub stake: u256, // per side, in BOT base units (0 = friendly)
+    pub stake: u256, // per side, in STRK base units (0 = friendly)
     pub seed: u256,
     pub created_at: u64, // set at accept (Pending) for timeout math
     pub status: BattleStatus,
@@ -43,7 +43,7 @@ pub trait IBattleArena<T> {
 }
 
 /// BattleArena v2 — consent, wagers, and verified results (Starknet port).
-/// Stakes are BOT (ERC20): challenger/acceptor must approve this contract.
+/// Stakes are STRK (ERC20): challenger/acceptor must approve this contract.
 #[starknet::contract]
 pub mod BattleArena {
     use openzeppelin_access::ownable::OwnableComponent;
@@ -222,7 +222,7 @@ pub mod BattleArena {
         }
 
         // -------------------------------------------------- challenge flow
-        /// Post a challenge. `stake` BOT is pulled from you (0 = friendly).
+        /// Post a challenge. `stake` STRK is pulled from you (0 = friendly).
         fn challenge(
             ref self: ContractState, my_agent: u256, target_agent: u256, stake: u256,
         ) -> u256 {

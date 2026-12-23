@@ -6,16 +6,21 @@ and fight a bot immediately. Add &wallet=0x..(&agent_id=..) and the match
 IS recorded: the wallet earns achievement points every fight, and a real
 agent's wins/losses/XP move.
 
-Staked play: call SoloArena.play(agentId, botId) with BOT attached, then
+Staked play: call SoloArena.play(agentId, botId) with a stake attached, then
 connect with &game_id=<gameId>&wallet=&agent_id=. The result of THIS live
 fight is what the server submits on-chain (submitResult) — win and the
 contract pays 1.8x. Abandoned staked games are swept by the listener so
 stakes never lock. The on-chain botId is only an escrow reference; the
-opponent you actually fight is the tap AI at your chosen difficulty.
+opponent you actually fight is the tap AI with your own agent's stats. The
+difficulty, style and bot_id parameters only count in free play.
 
 Rewards (wallet connected):
   win:  50 pts + score/10   loss: score/20   (see _award)
+Fighters: &fighter=av_.. picks who you play as. Solo may use any of them;
+PvP only ones the wallet has bought. The house fighter is drawn by the server
+and announced in the `matched` message.
 Messages client -> server: {"type":"attack","heavy":bool} | {"type":"defend"}
+  | {"type":"super"} | {"type":"move","dir":-1|0|1} | {"type":"jump"} | {"type":"skill"}
 Messages server -> client: countdown / fight / state / result
 The result message carries win_reason (ko|score|hp|tiebreak) and, when a
 wallet was attached, a `reward` object.
@@ -23,18 +28,22 @@ wallet was attached, a `reward` object.
 
 from __future__ import annotations
 
-import os
-
+import asyncio
 import logging
+import random
 import uuid
+from dataclasses import replace
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from sqlalchemy import select
 
+from ..config import get_settings
 from ..database import SessionLocal
 from ..engine.agent_engine import FighterState as ChainStats, Personality
 from ..market.catalog import ITEM_BY_ID, avatar_mods, merge_mods
 from ..models import (AgentCache, AgentLoadout, CombatMatchRecord,
-                      PlayerProgress, SoloGame)
+                      InventoryItem, PlayerProgress, SoloGame)
+from ..combat.abilities import ABILITIES
 from ..combat.rooms import Room, manager
 from ..combat.matchmaker import Seat, matchmaker, set_on_finish
 from ..combat.coach import Coach
@@ -49,6 +58,51 @@ WIN_DIVISOR = 10
 XP_WIN = 40
 XP_LOSS = 10
 XP_PER_LEVEL = 100
+
+
+#: Staked games that have had their fight. One stake buys one fight: without
+#: this a player could open the same game in several tabs, stall the losing
+#: ones and let a win settle first. In memory like the rooms themselves, so a
+#: restart that kills a fight also lets the player fight it again.
+_fought: set[int] = set()
+
+#: who the player trains as; the skill lesson needs a skill
+TRAINING_FIGHTER = "av_voltex"
+
+
+def _mods(fighter: str, perk: str = "") -> dict:
+    """What a fighter brings to a match: its stats, its ability, and the
+    agent's equipped perk on top."""
+    item = ITEM_BY_ID.get(perk) if perk else None
+    mods = merge_mods(avatar_mods(fighter), item.power if item else None)
+    if fighter in ABILITIES:
+        mods["ability"] = fighter
+    return mods
+
+
+async def _owned_fighters(wallet: str) -> set[str]:
+    async with SessionLocal() as db:
+        rows = await db.execute(
+            select(InventoryItem.item_id).where(InventoryItem.wallet == wallet.lower()))
+        return {i for i in rows.scalars() if i in ABILITIES}
+
+
+def _house_fighter(mine: str, staked: bool) -> str:
+    """Anyone, in a free fight. With money on it the house sends someone at
+    least as strong, so picking the top fighter for free isn't an edge."""
+    pool = list(ABILITIES)
+    if staked and mine in ABILITIES:
+        pool = [f for f in pool
+                if ITEM_BY_ID[f].point_price >= ITEM_BY_ID[mine].point_price]
+    return random.choice(pool)
+
+
+def _house_match(me: ChainStats) -> ChainStats:
+    """The opponent when money is on the fight: the player's own agent, stat
+    for stat. Nothing here comes from the client, so nobody can stake against
+    a pushover."""
+    return replace(me, token_id=2, name="The House",
+                   personality=random.choice(list(Personality)))
 
 
 def _synthetic(name: str, personality: int, power: int, token_id: int) -> ChainStats:
@@ -80,6 +134,27 @@ async def _from_cache(agent_id: int) -> ChainStats | None:
         )
 
 
+async def _submit_solo(game_id: int, won: bool, m_hash: bytes) -> str:
+    """Send the result to this network's SoloArena. Both paths wait for the
+    receipt and raise on revert, so returning means the payout happened."""
+    if get_settings().is_starknet:
+        from ..chain.starknet_game import submit_solo
+
+        return await submit_solo(game_id, won, m_hash)
+
+    def _send() -> str:
+        from ..chain.client import get_contracts, get_w3
+        from ..chain.listener import _send_tx
+
+        w3 = get_w3()
+        solo = get_contracts(w3)[4]
+        if solo is None:
+            raise RuntimeError("SOLO_ARENA_ADDRESS not configured")
+        return _send_tx(w3, solo.functions.submitResult(game_id, won, m_hash))
+
+    return await asyncio.to_thread(_send)
+
+
 async def _settle_stake(room: Room) -> dict:
     """Submit this live fight's outcome for the staked SoloArena game.
 
@@ -91,8 +166,6 @@ async def _settle_stake(room: Room) -> dict:
     failure path, which is how a real win turns into "wait an hour and
     reclaim your own stake".
     """
-    import asyncio
-
     m = room.match
     won = m.winner == 0
     async with SessionLocal() as db:
@@ -115,27 +188,8 @@ async def _settle_stake(room: Room) -> dict:
         g.moves_hash = "0x" + m_hash.hex().removeprefix("0x")
         await db.commit()
 
-    def _submit() -> str:
-        if os.getenv("NETWORK") == "starknet":
-            from ..chain.starknet_solo import submit_result
-            raw = m_hash if isinstance(m_hash, bytes) else bytes.fromhex(m_hash.removeprefix("0x"))
-            return asyncio.run(submit_result(room.solo_game_id, won, int.from_bytes(raw, "big")))
-
-        from ..chain.client import get_contracts, get_w3
-        from ..chain.listener import _send_tx
-
-        w3 = get_w3()
-        solo = get_contracts(w3)[4]
-        if solo is None:
-            raise RuntimeError("SOLO_ARENA_ADDRESS not configured")
-        # _send_tx waits for the receipt and raises unless status == 1,
-        # so reaching the next line means the payout really happened.
-        return _send_tx(
-            w3, solo.functions.submitResult(room.solo_game_id, won, m_hash)
-        )
-
     try:
-        tx_hash = await asyncio.get_event_loop().run_in_executor(None, _submit)
+        tx_hash = await _submit_solo(room.solo_game_id, won, m_hash)
     except Exception as e:
         log.exception(
             "STAKE SETTLEMENT FAILED for solo game %s (won=%s, stake=%s). "
@@ -215,26 +269,21 @@ async def _award(room: Room) -> dict:
 
 
 async def _load_player(wallet: str, agent_id: int | None, fallback_name: str):
-    """(stats, mods, skin, name) for a player's chosen agent.
+    """(stats, equipped skin, equipped perk, name, agent_id) for a player's agent.
 
     Ownership is checked here rather than trusted from the client: a
     forged agent_id would otherwise let anyone fight with someone else's
     maxed-out agent and its avatar bonuses.
     """
     stats = None
-    mods: dict = {}
-    skin = ""
+    skin = perk = ""
     if agent_id is not None:
         async with SessionLocal() as db:
             cached = await db.get(AgentCache, agent_id)
             if cached is not None and wallet and cached.owner.lower() == wallet.lower():
                 loadout = await db.get(AgentLoadout, agent_id)
                 if loadout:
-                    skin = loadout.skin or ""
-                    power = None
-                    if loadout.power and (it := ITEM_BY_ID.get(loadout.power)) and it.power:
-                        power = it.power
-                    mods = merge_mods(avatar_mods(loadout.skin), power)
+                    skin, perk = loadout.skin or "", loadout.power or ""
                 stats = ChainStats(
                     token_id=cached.token_id,
                     name=cached.name,
@@ -246,10 +295,8 @@ async def _load_player(wallet: str, agent_id: int | None, fallback_name: str):
     if stats is None:
         # no agent (or not theirs): fight as an even, unmodified stand-in
         agent_id = None
-        mods = {}
-        skin = ""
         stats = _synthetic(fallback_name, 0, 70, 1)
-    return stats, mods, skin, stats.name, agent_id
+    return stats, skin, perk, stats.name, agent_id
 
 
 async def _award_pvp(room: Room) -> dict:
@@ -327,9 +374,16 @@ async def pvp(ws: WebSocket):
     agent_id = int(q["agent_id"]) if q.get("agent_id") else None
     code = q.get("room") or ""
 
-    stats, mods, skin, name, agent_id = await _load_player(wallet, agent_id, "Challenger")
+    stats, equipped, perk, name, agent_id = await _load_player(wallet, agent_id, "Challenger")
+    fighter = q.get("fighter") or equipped
+    if fighter not in await _owned_fighters(wallet):
+        await ws.send_json({"kind": "error", "message":
+                            "You can only bring a fighter you own to multiplayer. "
+                            "Get one in the shop first."})
+        await ws.close()
+        return
     seat = Seat(ws=ws, wallet=wallet, agent_id=agent_id, stats=stats,
-                mods=mods, skin=skin, name=name)
+                mods=_mods(fighter, perk), skin=fighter, name=name)
 
     await ws.send_json({
         "kind": "queued",
@@ -392,8 +446,9 @@ async def practice(ws: WebSocket):
     # Staked solo: the game must be indexed, pending, and owned by this
     # wallet. The listener indexes SoloPlayed within ~2 blocks; retry
     # briefly to cover the race with the tx confirmation.
+    training = q.get("tutorial") in ("1", "true", "yes")
     solo_game_id: int | None = None
-    if q.get("game_id"):
+    if q.get("game_id") and not training:
         import asyncio as _aio
 
         gid = int(q["game_id"])
@@ -413,18 +468,29 @@ async def practice(ws: WebSocket):
                                 "message": "This staked game belongs to another wallet"})
             await ws.close()
             return
+        # no await between the check and the claim, or two tabs could both pass
+        if gid in _fought:
+            await ws.send_json({"kind": "error", "message":
+                                "This stake already has its fight. If you left it, "
+                                "the AI is finishing it for you."})
+            await ws.close()
+            return
+        _fought.add(gid)
         solo_game_id = gid
-        agent_id = agent_id or g.agent_id
+        agent_id = g.agent_id  # the one that was staked, not one named later
 
     me = None
     if agent_id is not None:
         me = await _from_cache(agent_id)
     if me is None:
         agent_id = None  # unknown agent: fight, but don't credit a ghost
-        me = _synthetic("You", int(q.get("personality", 0)), int(q.get("power", 70)), 1)
+        power = 70 if solo_game_id is not None else int(q.get("power", 70))
+        me = _synthetic("You", int(q.get("personality", 0)), power, 1)
 
     bot = None
-    if q.get("bot_id"):
+    if solo_game_id is not None:
+        bot = _house_match(me)
+    elif q.get("bot_id"):
         bot = await _from_cache(int(q["bot_id"]))
     if bot is None:
         bot = _synthetic(
@@ -434,25 +500,34 @@ async def practice(ws: WebSocket):
             2,
         )
 
-    # The fighter's modifiers come from BOTH slots: the equipped avatar
-    # (hit power / defence rate / attack speed / super charge, scaled to
-    # what the avatar cost) and the equipped perk. merge_mods composes
-    # them properly instead of one overwriting the other.
-    mods_a: dict = {}
+    # Solo is open to every fighter, bought or not. An agent's own equipped
+    # one is the default, and its perk applies whoever it plays as.
+    equipped = perk = ""
     if agent_id is not None:
         async with SessionLocal() as db:
-            l = await db.get(AgentLoadout, agent_id)
-        power_mods = None
-        skin_mods = None
-        if l:
-            skin_mods = avatar_mods(l.skin)
-            if l.power and (item := ITEM_BY_ID.get(l.power)) and item.power:
-                power_mods = item.power
-        mods_a = merge_mods(skin_mods, power_mods)
+            if l := await db.get(AgentLoadout, agent_id):
+                equipped, perk = l.skin or "", l.power or ""
+    fighter = q.get("fighter") or ""
+    if fighter not in ABILITIES:
+        fighter = equipped if equipped in ABILITIES else ""
+    if training:
+        fighter, house = TRAINING_FIGHTER, ""
+        mods_a, mods_b = {"ability": fighter}, {}
+    else:
+        staked = solo_game_id is not None
+        house = _house_fighter(fighter, staked)
+        mods_a, mods_b = _mods(fighter, perk), _mods(house, perk if staked else "")
+        try:
+            await ws.send_json({"kind": "matched", "you": 0, "opponent": {
+                "name": ITEM_BY_ID[house].name, "skin": house, "level": bot.level}})
+        except Exception:
+            # gone before the fight existed: the stake hasn't been used
+            _fought.discard(solo_game_id)
+            return
 
     room = manager.create(
         room_id=f"practice-{uuid.uuid4().hex[:8]}",
-        a=me, b=bot, bot_slots=[1], mods_a=mods_a,
+        a=me, b=bot, bot_slots=[1], mods_a=mods_a, mods_b=mods_b,
         on_finish=_award,
     )
     room.wallet = wallet
@@ -460,11 +535,10 @@ async def practice(ws: WebSocket):
     room.solo_game_id = solo_game_id
     # Training: attach the coach that freezes the fight at each teachable
     # moment. Nothing is recorded for a tutorial run.
-    if q.get("tutorial") in ("1", "true", "yes"):
+    if training:
         room.coach = Coach()
         room.wallet = ""
         room.agent_id = None
-        room.solo_game_id = None
     await manager.join(room, 0, ws)
 
     try:

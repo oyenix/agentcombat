@@ -8,7 +8,7 @@ pub trait IShop<T> {
     fn price_of(self: @T, item_id: felt252) -> u256;
 }
 
-/// Buy market items with BOT. Items are granted by the backend listener on
+/// Buy market items with STRK. Items are granted by the backend listener on
 /// ItemPurchased. `item_id` is a felt252 (short string, <= 31 chars) instead of
 /// Solidity's dynamic string. Buyer must approve this contract first.
 #[starknet::contract]

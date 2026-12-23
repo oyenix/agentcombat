@@ -41,7 +41,7 @@ pub trait ISoloArena<T> {
 /// house; if the server never resolves the player can reclaim after 1 hour.
 /// Every accepted stake reserves its potential payout so the house can't take
 /// bets it can't pay and the owner can't withdraw funds backing pending games.
-/// Stake is BOT (ERC20): the player must approve this contract first.
+/// Stake is STRK (ERC20): the player must approve this contract first.
 #[starknet::contract]
 pub mod SoloArena {
     use openzeppelin_access::ownable::OwnableComponent;
@@ -181,7 +181,7 @@ pub mod SoloArena {
 
     #[abi(embed_v0)]
     impl SoloArenaImpl of ISoloArena<ContractState> {
-        /// Stake `stake` BOT on your next live fight. agent_id must be yours.
+        /// Stake `stake` STRK on your next live fight. agent_id must be yours.
         /// bot_id is a reference the backend echoes back; never validated.
         fn play(ref self: ContractState, agent_id: u256, bot_id: u256, stake: u256) -> u256 {
             let caller = get_caller_address();
@@ -269,8 +269,8 @@ pub mod SoloArena {
             self.emit(GameServerChanged { game_server });
         }
 
-        /// Add BOT to the house bankroll (needs prior approve).
-        /// Plain BOT transfers to this contract also count toward the bankroll.
+        /// Add STRK to the house bankroll (needs prior approve).
+        /// Plain STRK transfers to this contract also count toward the bankroll.
         fn fund_house(ref self: ContractState, amount: u256) {
             let caller = get_caller_address();
             pull(self.bot_token.read(), caller, get_contract_address(), amount);

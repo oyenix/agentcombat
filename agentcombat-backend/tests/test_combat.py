@@ -111,7 +111,7 @@ def test_parry_staggers_and_counters():
 
 def test_tier_advantage_realtime():
     wins = 0
-    n = 10
+    n = 60
     for seed in range(n):
         m = run_headless(stats(1, 2, tier=3), stats(2, 2, tier=1), seed=seed)
         if m.winner == 0:
@@ -121,7 +121,121 @@ def test_tier_advantage_realtime():
     print("PASS tier abilities matter")
 
 
+def test_movement():
+    def match():
+        return CombatMatch(stats(1, 0), stats(2, 1), seed=1)
+
+    # out of reach: the punch misses
+    m = match()
+    m.input_move(0, -1)
+    m.input_move(1, 1)
+    for _ in range(40):
+        m.tick(50)
+    assert m.gap > 700 and m.f[0].x >= 0 and m.f[1].x <= TUNING["arena_w"]
+    m.input_attack(0, "light")
+    for _ in range(12):
+        m.tick(50)
+    assert m.f[1].hp == m.f[1].max_hp and any(e["kind"] == "whiff" for e in m.log)
+
+    # walking in never passes through the opponent
+    m.input_move(0, 1)
+    m.input_move(1, -1)
+    for _ in range(80):
+        m.tick(50)
+    assert m.gap >= TUNING["min_gap"] - 1e-6
+
+    # a jump clears a light, and a heavy catches it
+    for kind, hit in (("light", False), ("heavy", True)):
+        m = match()
+        m.input_attack(0, kind)
+        while m.f[0].phase_ends_at - m.t > 300:
+            m.tick(50)
+        m.input_jump(1)
+        m.input_attack(1, "light")   # no attacking in mid-air
+        assert m.f[1].phase == "idle"
+        while m.f[0].phase == "windup":
+            m.tick(50)
+        assert (m.f[1].hp < m.f[1].max_hp) is hit, kind
+
+    # landing a hit pushes them back
+    m = match()
+    m.input_attack(0, "heavy")
+    while m.f[0].phase != "windup" or m.f[0].phase_ends_at > m.t:
+        x = m.f[1].x
+        m.tick(50)
+        if m.f[0].phase == "cooldown":
+            break
+    assert m.f[1].x > x
+    print("PASS movement: reach, bounds, jump, knockback")
+
+
+def test_mirrored_view():
+    """Player 2 must see themselves on the left, walking the right way."""
+    from app.combat.rooms import orient
+
+    m = CombatMatch(stats(1, 0), stats(2, 1), seed=1)
+    m.input_move(1, -1)  # world left = towards player 1
+    m.tick(50)
+    s = orient({"kind": "state", **m.snapshot()}, 1)
+    me, opp = s["fighters"]
+    assert me["x"] < opp["x"] and me["move"] == 1
+    assert {"t": 50, "kind": "move", "who": 0, "dir": 1} in s["events"]
+    orient({"kind": "result", "winner": 0, "log": m.result_log()}, 1)
+    print("PASS mirrored view")
+
+
+def test_doing_nothing_loses():
+    """An idle player must not draw 0-0 and take the tiebreak (or a stake)."""
+    for pers in (0, 1, 2):
+        for retreat in (0, -1):
+            for seed in range(6):
+                m = CombatMatch(stats(1, 0, power=90), stats(2, pers, power=55), seed=seed)
+                bot = BotController(m, 1, seed=seed)
+                m.input_move(0, retreat)
+                while not m.over:
+                    m.tick(50)
+                    bot.update()
+                assert m.winner == 1, (pers, retreat, seed)
+    print("PASS doing nothing loses")
+
+
+def test_player_events_reach_clients():
+    """Inputs land between ticks; the next state must still carry them."""
+    import asyncio
+
+    from app.combat.rooms import Room, RoomManager
+
+    class Socket:
+        def __init__(self):
+            self.kinds, self.fight = set(), asyncio.Event()
+
+        async def send_json(self, m):
+            if m["kind"] == "fight":
+                self.fight.set()
+            self.kinds |= {e["kind"] for e in m.get("events", []) if e.get("who") == 0}
+
+    async def go():
+        ws, mgr = Socket(), RoomManager()
+        room = Room("t", CombatMatch(stats(1, 0), stats(2, 1), seed=1))
+        room.humans, room.started = {0: ws}, True
+        task = asyncio.create_task(mgr._run(room))
+        await ws.fight.wait()
+        await mgr.handle_input(room, 0, {"type": "jump"})
+        await asyncio.sleep(0.9)
+        await mgr.handle_input(room, 0, {"type": "attack", "heavy": False})
+        await asyncio.sleep(0.2)
+        task.cancel()
+        assert {"jump", "windup"} <= ws.kinds, ws.kinds
+
+    asyncio.run(go())
+    print("PASS player events reach clients")
+
+
 if __name__ == "__main__":
+    test_player_events_reach_clients()
+    test_movement()
+    test_mirrored_view()
+    test_doing_nothing_loses()
     test_match_completes_with_winner()
     test_autoclicker_loses_to_bot()
     test_spam_gets_exhausted_fast()
