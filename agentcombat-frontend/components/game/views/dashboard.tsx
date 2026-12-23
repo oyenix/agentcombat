@@ -9,7 +9,7 @@ import type { Agent } from '@/lib/types';
 import { AgentCard } from '@/components/game/agent-card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Plus, Wallet, RefreshCw, Star, Flame } from 'lucide-react';
+import { Plus, Wallet, RefreshCw, Star, Flame, Coins } from 'lucide-react';
 import { toast } from 'sonner';
 
 export function DashboardView() {
@@ -87,6 +87,19 @@ export function DashboardView() {
           </Button>
         </div>
       </div>
+
+      {!!agents?.length && (
+        <Link href="/combat"
+          className="flex items-center justify-between gap-4 rounded-2xl border-2 border-warning bg-gradient-to-r from-warning/30 via-warning/10 to-accent/25 p-4 transition-shadow hover:shadow-[0_0_36px_hsl(var(--warning)/0.35)]">
+          <span>
+            <b className="block font-display text-lg font-black sm:text-2xl">
+              STAKE &amp; WIN <span className="text-warning">1.8×</span>
+            </b>
+            <span className="text-xs text-muted-foreground">Back your agent against the house.</span>
+          </span>
+          <Coins className="h-8 w-8 shrink-0 text-warning" />
+        </Link>
+      )}
 
       {agents === null ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

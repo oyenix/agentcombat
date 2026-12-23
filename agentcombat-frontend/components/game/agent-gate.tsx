@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Loader2, Plus, RefreshCw, Wallet } from 'lucide-react';
+import { Loader2, Plus, RefreshCw, ShoppingBag, Wallet } from 'lucide-react';
 import { requestSignIn } from '@/lib/wallet';
 import type { AgentCheck } from '@/lib/has-agent';
 import { Button } from '@/components/ui/button';
@@ -20,9 +20,11 @@ export function AgentGate({ connected, check, network, onRetry }: {
   }
   const [title, text] = !connected
     ? ['CONNECT TO FIGHT', 'Sign in or connect your wallet, then mint an agent to fight with.']
-    : check === 'none'
+    : check === 'no-agent'
       ? ['MINT YOUR AGENT FIRST', `You need your own agent on ${network} before you can fight, train or enter a league.`]
-      : ['COULDN’T CHECK YOUR AGENTS', 'The game server didn’t answer. It can take a minute to wake up.'];
+      : check === 'no-fighter'
+        ? ['GET A FIGHTER FIRST', 'Leagues and multiplayer are for players with a fighter. Redeem one with points or buy one in the market.']
+        : ['COULDN’T CHECK YOUR AGENTS', 'The game server didn’t answer. It can take a minute to wake up.'];
   return (
     <div className="mx-auto flex max-w-sm flex-col items-center gap-4 py-20 text-center">
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -33,7 +35,19 @@ export function AgentGate({ connected, check, network, onRetry }: {
         <Button size="lg" onClick={requestSignIn} className="font-display tracking-widest">
           <Wallet className="mr-2 h-4 w-4" /> CONNECT
         </Button>
-      ) : check === 'none' ? (
+      ) : check === 'no-fighter' ? (
+        <>
+          <Button asChild size="lg" className="font-display tracking-widest">
+            <Link href="/market"><ShoppingBag className="mr-2 h-4 w-4" /> GET A FIGHTER</Link>
+          </Button>
+          <Link href="/combat" className="text-xs text-primary underline-offset-2 hover:underline">
+            Earn points in solo with your minted agent
+          </Link>
+          <button onClick={onRetry} className="text-xs text-muted-foreground underline-offset-2 hover:underline">
+            Just got one? Check again
+          </button>
+        </>
+      ) : check === 'no-agent' ? (
         <>
           <Button asChild size="lg" className="font-display tracking-widest">
             <Link href="/create"><Plus className="mr-2 h-4 w-4" /> MINT AGENT</Link>

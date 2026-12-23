@@ -18,9 +18,9 @@ difficulty and style parameters only count in free play.
 
 Rewards (wallet connected):
   win:  50 pts + score/10   loss: score/20   (see _award)
-Fighters: in solo the player only picks who they fight (&opponent=av_..) and
-their agent goes in as whatever it has equipped. In PvP &fighter=av_.. picks
-one the wallet has bought. The `matched` message says who the opponent is.
+Fighters: &fighter=av_.. is one the wallet has bought or redeemed; without one
+the agent fights plain in solo, and PvP and leagues are closed. Solo also takes who to fight
+(&opponent=av_..). The `matched` message says who the opponent is.
 Messages client -> server: {"type":"attack","heavy":bool} | {"type":"defend"}
   | {"type":"super"} | {"type":"move","dir":-1|0|1} | {"type":"jump"} | {"type":"skill"}
 Messages server -> client: countdown / fight / state / result
@@ -82,11 +82,19 @@ def _mods(fighter: str, perk: str = "") -> dict:
     return mods
 
 
-async def _owned_fighters(wallet: str) -> set[str]:
+async def owned_fighters(wallet: str) -> set[str]:
     async with SessionLocal() as db:
         rows = await db.execute(
             select(InventoryItem.item_id).where(InventoryItem.wallet == wallet.lower()))
         return {i for i in rows.scalars() if i in ABILITIES}
+
+
+async def _fighter_for(wallet: str, wanted: str, equipped: str) -> str:
+    """Who a player's agent fights as: the fighter asked for or the equipped
+    one, if this wallet has bought or redeemed it. "" is the plain minted
+    agent, which everyone starts with."""
+    owned = await owned_fighters(wallet)
+    return next((f for f in (wanted, equipped) if f in owned), "")
 
 
 def _house_fighter(mine: str, staked: bool, wanted: str = "") -> str:
@@ -303,6 +311,7 @@ async def _refuse(ws: WebSocket, message: str) -> None:
 
 
 NEEDS_AGENT = "Mint an agent first. You can only fight with an agent you own."
+NEEDS_FIGHTER = "Leagues and multiplayer need a fighter. Redeem or buy one in the market first."
 
 
 async def _award_pvp(room: Room) -> dict:
@@ -385,12 +394,9 @@ async def pvp(ws: WebSocket):
         await _refuse(ws, NEEDS_AGENT)
         return
     stats, equipped, perk = player
-    fighter = q.get("fighter") or equipped
-    if fighter not in await _owned_fighters(wallet):
-        await ws.send_json({"kind": "error", "message":
-                            "You can only bring a fighter you own to multiplayer. "
-                            "Get one in the shop first."})
-        await ws.close()
+    fighter = await _fighter_for(wallet, q.get("fighter") or "", equipped)
+    if not fighter:
+        await _refuse(ws, NEEDS_FIGHTER)
         return
     seat = Seat(ws=ws, wallet=wallet, agent_id=agent_id, stats=stats,
                 mods=_mods(fighter, perk), skin=fighter, name=stats.name)
@@ -500,7 +506,8 @@ async def practice(ws: WebSocket):
         # since) still gets its even fight. It just isn't credited.
         agent_id = None
         player = _synthetic("You", 0, 70, 1), "", ""
-    me, fighter, perk = player
+    me, equipped, perk = player
+    fighter = await _fighter_for(wallet, q.get("fighter") or "", equipped)
 
     if solo_game_id is not None:
         bot = _house_match(me)

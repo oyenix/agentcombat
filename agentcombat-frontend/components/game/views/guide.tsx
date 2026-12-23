@@ -355,9 +355,9 @@ export function GuideView() {
             </Card>
 
             <Card tone="good" title="Who you can fight as">
-              You always fight as <b>an agent you minted</b>. In solo you choose your
-              opponent, and your agent uses the fighter it has equipped. Against other people
-              you bring a <b>fighter you own</b> and face the one they brought.
+              You always fight as <b>an agent you minted</b>. It fights plain, with
+              no skill, until you <b>redeem or buy a fighter</b>. Then it fights as that one. In
+              solo you also choose your opponent. Leagues and multiplayer need a fighter.
             </Card>
 
             <Card title="What a pricier fighter buys">

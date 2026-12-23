@@ -20,6 +20,7 @@ from ..engine.league import compute_standings, fixture_seed
 from ..engine.memory import head_to_head
 from ..engine.simulator import simulate
 from ..models import AgentCache, Fixture, LeagueRecord
+from .combat import NEEDS_FIGHTER, owned_fighters
 
 router = APIRouter(prefix="/leagues", tags=["leagues"])
 
@@ -159,6 +160,9 @@ async def play_fixture_endpoint(
     await verify_signature(
         body.wallet, body.signature, f"agent-arena:play:{league_id}:{idx}"
     )
+
+    if not await owned_fighters(body.wallet):
+        raise HTTPException(403, NEEDS_FIGHTER)
 
     # ---- deterministic battle from the on-chain league seed ----
     fa = _to_fighter(initiator_agent)

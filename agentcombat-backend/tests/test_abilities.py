@@ -160,7 +160,9 @@ def test_who_may_fight_as_whom():
                 db.add(SoloGame(game_id=gid, agent_id=7, bot_id=1, player="0xa", stake_wei="5"))
             db.add(AgentCache(token_id=9, owner="0xb", name="A9", attack=70, defense=70,
                               speed=70, intelligence=70, level=1))
-            db.add(AgentLoadout(token_id=8, skin="av_seraph"))
+            db.add(AgentLoadout(token_id=8, skin="av_nyx"))
+            db.add(AgentCache(token_id=10, owner="0xd", name="A10", attack=70, defense=70,
+                              speed=70, intelligence=70, level=1))
             await db.commit()
         await engine.dispose()
     asyncio.run(setup())
@@ -170,8 +172,7 @@ def test_who_may_fight_as_whom():
     import anyio.from_thread
     with anyio.from_thread.start_blocking_portal() as portal:
         c.portal = portal
-        for url in ("wallet=0xa&agent_id=7&fighter=av_titan", "wallet=0xa&agent_id=7",
-                    "wallet=0xa&fighter=av_nyx", "wallet=0xa&agent_id=9&fighter=av_nyx",
+        for url in ("wallet=0xa&fighter=av_nyx", "wallet=0xa&agent_id=9&fighter=av_nyx",
                     "wallet=0xc&fighter=av_nyx"):
             with c.websocket_connect(f"/ws/combat/pvp?{url}") as ws:
                 assert ws.receive_json()["kind"] == "error", url
@@ -181,6 +182,31 @@ def test_who_may_fight_as_whom():
                 assert b.receive_json()["kind"] == "queued"
                 assert a.receive_json()["opponent"]["skin"] == "av_titan"
                 assert b.receive_json()["opponent"]["skin"] == "av_nyx"
+        # an agent but no fighter: no multiplayer, no leagues, and solo as the plain agent
+        with c.websocket_connect("/ws/combat/pvp?wallet=0xd&agent_id=10&fighter=av_nyx") as ws:
+            assert "need a fighter" in ws.receive_json()["message"]
+        import time
+        from unittest.mock import AsyncMock, patch
+        with patch("app.routers.leagues.verify_signature", AsyncMock()):
+            async def league():
+                from app.models import Fixture, LeagueRecord
+                now = int(time.time())
+                async with SessionLocal() as db:
+                    db.add(LeagueRecord(league_id=1, seed="1", start_time=now - 9, end_time=now + 999,
+                                        entrants=[9, 10], status="active"))
+                    await db.flush()
+                    db.add(Fixture(league_id=1, idx=0, initiator=10, opponent=9))
+                    db.add(Fixture(league_id=1, idx=1, initiator=9, opponent=10))
+                    await db.commit()
+            portal.call(league)
+            play = lambda i, w: c.post(f"/leagues/1/fixtures/{i}/play", json={"wallet": w, "signature": "0x"})
+            assert play(0, "0xd").status_code == 403
+            assert play(1, "0xb").status_code == 200
+        with c.websocket_connect("/ws/combat/practice?wallet=0xd&agent_id=10&fighter=av_nyx") as ws:
+            m = ws.receive_json()
+            while m["kind"] != "state":
+                m = ws.receive_json()
+            assert m["fighters"][0]["skill_ready_at"] is None
         # no agent, or someone else's: no solo and no training
         for bad in ("", "wallet=0xa", "wallet=0xc&agent_id=7", "wallet=0xa&agent_id=9",
                     "agent_id=7", "wallet=0xa&agent_id=x", "wallet=0xc&tutorial=1"):
@@ -188,13 +214,13 @@ def test_who_may_fight_as_whom():
                 assert "Mint an agent" in ws.receive_json()["message"], bad
         with c.websocket_connect("/ws/combat/practice?wallet=0xa&agent_id=7&tutorial=1") as ws:
             assert ws.receive_json()["kind"] != "error"
-        # solo: you choose the opponent; you are your agent, as it is equipped
-        with c.websocket_connect("/ws/combat/practice?wallet=0xa&agent_id=8&fighter=av_nyx&opponent=av_titan") as ws:
+        # solo: you choose the opponent; a fighter you don't own falls back to the equipped one
+        with c.websocket_connect("/ws/combat/practice?wallet=0xa&agent_id=8&fighter=av_seraph&opponent=av_titan") as ws:
             assert ws.receive_json()["opponent"]["skin"] == "av_titan"
             m = ws.receive_json()
             while m["kind"] != "state":
                 m = ws.receive_json()
-            assert m["fighters"][0]["skill_cd"] == ab.ABILITIES["av_seraph"].cooldown_ms
+            assert m["fighters"][0]["skill_cd"] == ab.ABILITIES["av_nyx"].cooldown_ms
 
         # staked: every way to ask for a weak opponent is ignored
         from app.combat.rooms import manager

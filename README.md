@@ -28,8 +28,8 @@ moves, the other fights:
   fighters back.
 - **SKILL / SUPER** — unique to each fighter; both rule tables are in
   `agentcombat-backend/app/combat/abilities.py`. Every fight
-  needs an agent the wallet owns. In solo you pick the opponent and your agent
-  uses its equipped fighter; multiplayer needs a fighter the wallet has bought.
+  needs an agent the wallet owns. It fights plain, without a skill, until
+  the wallet buys or redeems a fighter; leagues and multiplayer need one. In solo you pick the opponent.
 - **JUMP** — a light punch passes under you; kicks and supers don't. You
   can't attack or block in the air.
 - **ATTACK** — tap for a *light* stretching punch, hold ≥350ms for a
