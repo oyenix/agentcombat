@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import hmac
 import secrets
 
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from eth_account import Account
@@ -17,6 +19,8 @@ Account.enable_unaudited_hdwallet_features()
 
 EVM_PATH = "m/44'/60'/0'/0/0"
 STARKNET_PATH = "m/44'/9004'/0'/0/0"
+SOLANA_PATH = (44, 501, 0, 0)     # Phantom's path, every step hardened
+STELLAR_PATH = (44, 148, 0)       # SEP-5
 # Argent account v0.4.0. Must match ARGENT_CLASS in the website's lib/starknet-embedded.ts.
 # Changing it changes every player's Starknet address.
 ARGENT_CLASS = 0x036078334509B514626504EDC9FB252328D1A240E4E948BEF8D0C08DFF45927F
@@ -34,8 +38,13 @@ def evm_key(seed: str) -> tuple[str, str]:
     return acct.address, "0x" + bytes(acct.key).hex()
 
 
+def starknet_address(pub: int) -> int:
+    return compute_address(
+        salt=pub, class_hash=ARGENT_CLASS, constructor_calldata=[0, pub, 1], deployer_address=0)
+
+
 def starknet_key(seed: str) -> tuple[str, str]:
-    """(address, private key). The account is deployed by the game on first use."""
+    """(address, private key). The account must be deployed once before use."""
     raw = bytes(Account.from_mnemonic(seed, account_path=STARKNET_PATH).key)
     limit = 2**256 - (2**256 % STARK_ORDER)  # same as starknet.js grindKey
     i = 0
@@ -45,10 +54,41 @@ def starknet_key(seed: str) -> tuple[str, str]:
             break
         i += 1
     priv = n % STARK_ORDER
-    pub = private_to_stark_key(priv)
-    address = compute_address(
-        salt=pub, class_hash=ARGENT_CLASS, constructor_calldata=[0, pub, 1], deployer_address=0)
-    return f"0x{address:064x}", f"0x{priv:064x}"
+    return f"0x{starknet_address(private_to_stark_key(priv)):064x}", f"0x{priv:064x}"
+
+
+def _ed25519(seed: str, path: tuple[int, ...]) -> tuple[bytes, bytes]:
+    """SLIP-0010: (private key, public key)"""
+    node = hmac.new(b"ed25519 seed", hashlib.pbkdf2_hmac("sha512", seed.encode(), b"mnemonic", 2048),
+                    hashlib.sha512).digest()
+    for step in path:
+        data = b"\0" + node[:32] + (step | 0x80000000).to_bytes(4, "big")
+        node = hmac.new(node[32:], data, hashlib.sha512).digest()
+    key = node[:32]
+    return key, Ed25519PrivateKey.from_private_bytes(key).public_key().public_bytes_raw()
+
+
+def _base58(raw: bytes) -> str:
+    n, out = int.from_bytes(raw, "big"), ""
+    while n:
+        n, r = divmod(n, 58)
+        out = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[r] + out
+    return "1" * (len(raw) - len(raw.lstrip(b"\0"))) + out
+
+
+def solana_key(seed: str) -> tuple[str, str]:
+    """(address, private key in the form Phantom imports)"""
+    key, pub = _ed25519(seed, SOLANA_PATH)
+    return _base58(pub), _base58(key + pub)
+
+
+def stellar_key(seed: str) -> tuple[str, str]:
+    """(G... address, S... secret)"""
+    def strkey(version: int, raw: bytes) -> str:
+        body = bytes([version << 3]) + raw
+        return base64.b32encode(body + binascii.crc_hqx(body, 0).to_bytes(2, "little")).decode()
+    key, pub = _ed25519(seed, STELLAR_PATH)
+    return strkey(6, pub), strkey(18, key)
 
 
 # ------------------------------------------------------------- encryption

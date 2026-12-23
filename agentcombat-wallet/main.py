@@ -1,11 +1,13 @@
-"""Agent Combat wallet: sign in with Google, get one wallet for Base and Starknet.
+"""Agent Combat wallet: sign in with a social account, get one wallet for every chain.
 
 The seed is stored encrypted. Reading a key needs a login AND a one-time grant,
-which is only given for the right PIN.
+which is only given for the right PIN or a passkey.
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -20,14 +22,15 @@ import asyncpg
 import httpx
 import jwt
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
-import keys
-
 load_dotenv()
+
+import keys
+import starknet_deploy
 
 # ----------------------------------------------------------------- config
 
@@ -59,9 +62,15 @@ RESET_HOLD_SECONDS = int(os.getenv("RESET_HOLD_SECONDS", "86400"))  # no key exp
 PIN_TRIES, PIN_LOCK_SECONDS = 5, 300
 ANSWER_TRIES, ANSWER_LOCK_SECONDS = 5, 900
 MIN_QUESTIONS = 3
+PASSKEY_SECONDS = 120           # how recent a passkey sign-in must be
 
-KEY_STARKNET = 902
-KEY_EVM = {8453, 84532}
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()  # empty = no Telegram login
+ADMIN_KEY = os.getenv("ADMIN_KEY", "").strip()                    # empty = no admin endpoint
+
+# chain_id -> which key to export. The EVM key is the same on every EVM chain.
+EVM_CHAINS = (8453, 84532, 1, 10, 56, 100, 137, 250, 968, 1135, 42161, 42220, 43114, 1313161554, 1313161555)
+EXPORTS = {900: keys.solana_key, 901: keys.stellar_key, 902: keys.starknet_key,
+           **dict.fromkeys(EVM_CHAINS, keys.evm_key)}
 
 # -------------------------------------------------------------------- app
 db: asyncpg.Pool
@@ -79,6 +88,8 @@ async def lifespan(_: FastAPI):
     await db.execute((Path(__file__).parent / "schema.sql").read_text())
     http = httpx.AsyncClient(timeout=15)
     yield
+    for task in list(_tasks):
+        task.cancel()
     await http.aclose()
     await db.close()
 
@@ -86,7 +97,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Agent Combat Wallet", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=False,
-    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+    allow_methods=["GET", "POST", "DELETE"], allow_headers=["Authorization", "Content-Type"])
 
 # ----------------------------------------------------------------- tokens
 
@@ -142,6 +153,15 @@ def require_fresh_login(claims: dict) -> None:
     """A stolen session alone must not be enough to set the first PIN."""
     if time.time() - claims["iat"] > FRESH_LOGIN_SECONDS:
         raise HTTPException(401, "For your safety, sign out and sign in again to do this")
+
+
+async def step_up(claims: dict, wallet: asyncpg.Record, grant: str | None, *, needs_pin: bool = False) -> None:
+    """Extra proof for changing logins: a PIN/passkey grant, or a login from the last minutes."""
+    if grant:
+        return await use_grant(grant, "sign", wallet["address"])
+    if needs_pin and wallet["pin_hash"]:
+        raise HTTPException(403, "Enter your PIN to do this")
+    require_fresh_login(claims)
 
 # ------------------------------------------------------- limits and events
 
@@ -203,74 +223,245 @@ async def check_pin(wallet: asyncpg.Record, pin: str | None) -> None:
 # ------------------------------------------------------------------ login
 
 
+# Which of these work is decided in Supabase: only what is switched on there can sign in.
+SupabaseProvider = Literal[
+    "google", "github", "discord", "twitter", "facebook", "apple", "azure", "bitbucket", "gitlab",
+    "figma", "kakao", "keycloak", "linkedin", "notion", "slack", "spotify", "twitch", "workos", "zoom",
+    "email", "passkey"]
+ALIASES = {"x": "twitter", "linkedin_oidc": "linkedin", "slack_oidc": "slack"}
+Phone = Field(pattern=r"^\+[1-9][0-9]{7,14}$")
+
+
 class Login(BaseModel):
-    provider: Literal["google"]
-    supabase_token: str = Field(max_length=8192)
+    provider: SupabaseProvider | Literal["telegram"]
+    supabase_token: str | None = Field(None, max_length=8192)
+    credential: str | None = Field(None, max_length=4096)   # Telegram login widget data, as JSON
 
 
-async def supabase_uid(provider: str, token: str) -> str:
-    """Supabase itself confirms the token, so only our own project's logins pass."""
+class LinkLogin(Login):
+    signing_grant: str | None = None
+
+
+class Unlink(BaseModel):
+    provider: str = Field(max_length=20)
+    signing_grant: str | None = None
+
+
+class SendCode(BaseModel):
+    phone_number: str = Phone
+
+
+class PhoneLogin(SendCode):
+    code: str = Field(pattern=r"^[0-9]{4,10}$")
+
+
+class LinkPhone(PhoneLogin):
+    signing_grant: str | None = None
+
+
+async def supabase(method: str, path: str, token: str | None = None, body: dict | None = None) -> httpx.Response:
+    headers = {"apikey": SUPABASE_ANON_KEY, **({"Authorization": f"Bearer {token}"} if token else {})}
     try:
-        res = await http.get(f"{SUPABASE_URL}/auth/v1/user",
-                             headers={"apikey": SUPABASE_ANON_KEY, "Authorization": f"Bearer {token}"})
+        res = await http.request(method, f"{SUPABASE_URL}/auth/v1/{path}", headers=headers, json=body)
     except httpx.HTTPError:
         raise HTTPException(503, "Sign-in is not reachable right now. Try again.")
     if res.status_code >= 500:
         raise HTTPException(503, "Sign-in is not reachable right now. Try again.")
+    return res
+
+
+def require_passkey(token: str) -> None:
+    """Call after Supabase accepted the token. Only a passkey used just now counts."""
+    methods = jwt.decode(token, options={"verify_signature": False}).get("amr") or []
+    used = max((int(m.get("timestamp") or 0) for m in methods
+                if isinstance(m, dict) and m.get("method") == "passkey"), default=0)
+    if not used:
+        raise HTTPException(403, "Sign in with your passkey to do this")
+    if time.time() - used > PASSKEY_SECONDS:
+        raise HTTPException(401, "Use your passkey again")
+
+
+async def supabase_uid(provider: str, token: str | None) -> str:
+    """Supabase itself confirms the token, so only our own project's logins pass.
+    The provider in the request is only a claim, so it is checked too."""
+    if not token:
+        raise HTTPException(400, "supabase_token is required")
+    res = await supabase("GET", "user", token)
     if res.status_code != 200:
         raise HTTPException(401, "Sign-in was not accepted. Please try again.")
     user = res.json()
     if not user.get("id") or user.get("is_anonymous"):
         raise HTTPException(403, "This account cannot open a wallet")
-    if provider not in {i.get("provider") for i in user.get("identities") or []}:
+    has = {ALIASES.get(i.get("provider"), i.get("provider")) for i in user.get("identities") or []}
+    if provider == "passkey":
+        require_passkey(token)
+    elif provider == "email":
+        if not (user.get("email") and user.get("email_confirmed_at")):
+            raise HTTPException(403, "Confirm your email address first")
+    elif provider not in has:
         raise HTTPException(403, f"This account has no {provider} login")
     return user["id"]
 
 
+async def telegram_uid(credential: str | None) -> str:
+    """Checks Telegram's signature, made with our bot token. Each one works once."""
+    if not TELEGRAM_BOT_TOKEN:
+        raise HTTPException(503, "Telegram login is not set up")
+    try:
+        data = json.loads(credential or "")
+        given = str(data.pop("hash"))
+        uid, signed_at = str(int(data["id"])), int(data["auth_date"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(400, "Telegram sign-in data is not valid")
+    text = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
+    key = hashlib.sha256(TELEGRAM_BOT_TOKEN.encode()).digest()
+    if not hmac.compare_digest(hmac.new(key, text.encode(), hashlib.sha256).hexdigest().encode(), given.encode()):
+        raise HTTPException(401, "Telegram sign-in was not accepted")
+    if abs(time.time() - signed_at) > 600:
+        raise HTTPException(401, "Telegram sign-in expired. Try again.")
+    if not await db.fetchval(
+            "insert into wallet.used_grants (jti, expires_at) values ($1, to_timestamp($2)) "
+            "on conflict do nothing returning jti", f"telegram:{given}", float(signed_at + 600)):
+        raise HTTPException(401, "Telegram sign-in was already used. Try again.")
+    return uid
+
+
+async def phone_uid(phone: str, code: str) -> str:
+    rate_limit(f"code:{phone}", 6, 900)
+    res = await supabase("POST", "verify", body={"phone": phone, "token": code, "type": "sms"})
+    uid = (res.json().get("user") or {}).get("id") if res.status_code == 200 else None
+    if not uid:
+        raise HTTPException(401, "Wrong or expired code")
+    return uid
+
+
+async def prove(body: Login) -> str:
+    if body.provider == "telegram":
+        return await telegram_uid(body.credential)
+    return await supabase_uid(body.provider, body.supabase_token)
+
+
+# One Supabase account can have several logins (Google, email...). They share its uid,
+# and so one wallet. Telegram ids are a separate kind of number.
 FIND = ("select w.* from wallet.logins l join wallet.wallets w using (address) "
-        "where l.provider = $1 and l.uid = $2")
+        "where l.uid = $2 and (l.provider = $1 or ($1 <> 'telegram' and l.provider <> 'telegram')) "
+        "order by l.provider = $1 desc limit 1")
+ADD_LOGIN = "insert into wallet.logins (provider, uid, address) values ($1, $2, $3) on conflict do nothing"
 
 
-def _new_wallet() -> tuple[str, str, str]:
+def _new_wallet() -> tuple[str, ...]:
     seed = keys.new_seed()
     address = keys.evm_key(seed)[0].lower()
-    return address, keys.starknet_key(seed)[0], VAULT.seal(seed, address)
+    return (address, keys.starknet_key(seed)[0], keys.solana_key(seed)[0], keys.stellar_key(seed)[0],
+            VAULT.seal(seed, address))
 
 
 async def find_or_create(provider: str, uid: str) -> tuple[asyncpg.Record, bool]:
     if wallet := await db.fetchrow(FIND, provider, uid):
+        await db.execute(ADD_LOGIN, provider, uid, wallet["address"])
         return wallet, False
-    address, starknet, sealed = await asyncio.to_thread(_new_wallet)
-    try:
-        async with db.acquire() as conn, conn.transaction():
+    fresh = await asyncio.to_thread(_new_wallet)
+    async with db.acquire() as conn, conn.transaction():
+        # Two first logins at once must end up with the same wallet
+        await conn.execute("select pg_advisory_xact_lock(hashtextextended($1, 0))", uid)
+        wallet = await conn.fetchrow(FIND, provider, uid)
+        created = wallet is None
+        if created:
             wallet = await conn.fetchrow(
-                "insert into wallet.wallets (address, starknet_address, encrypted_seed) "
-                "values ($1, $2, $3) returning *", address, starknet, sealed)
-            await conn.execute("insert into wallet.logins (provider, uid, address) values ($1, $2, $3)",
-                               provider, uid, address)
-        return wallet, True
-    except asyncpg.UniqueViolationError:
-        # Two first logins at once: the other one won, use its wallet
-        return await db.fetchrow(FIND, provider, uid), False
+                "insert into wallet.wallets (address, starknet_address, solana_address, stellar_address, "
+                "encrypted_seed) values ($1, $2, $3, $4, $5) returning *", *fresh)
+        await conn.execute(ADD_LOGIN, provider, uid, wallet["address"])
+    return wallet, created
 
 
 async def linked(address: str) -> list[str]:
-    rows = await db.fetch("select distinct provider from wallet.logins where address = $1", address)
+    rows = await db.fetch(
+        "select distinct provider from wallet.logins where address = $1 order by 1", address)
     return [r["provider"] for r in rows]
+
+
+async def open_session(provider: str, uid: str, request: Request) -> dict:
+    wallet, created = await find_or_create(provider, uid)
+    address = wallet["address"]
+    await log_event(address, "created" if created else f"login:{provider}", request)
+    if starknet_deploy.AUTO:
+        start_deploy(wallet)
+    return {
+        "address": address, "evm_address": address, "starknet_address": wallet["starknet_address"],
+        "solana_address": wallet["solana_address"], "stellar_address": wallet["stellar_address"],
+        "token": make_token(address, "session", SESSION_HOURS * 3600),
+        "linked_socials": await linked(address), "has_pin": bool(wallet["pin_hash"]),
+    }
 
 
 @app.post("/wallet/social-login")
 async def social_login(body: Login, request: Request):
     rate_limit(f"login:{client_ip(request)}", 30, 60)
-    uid = await supabase_uid(body.provider, body.supabase_token)
-    wallet, created = await find_or_create(body.provider, uid)
+    return await open_session(body.provider, await prove(body), request)
+
+
+@app.post("/auth/phone/send-otp")
+async def phone_send(body: SendCode, request: Request):
+    rate_limit(f"sms-ip:{client_ip(request)}", 5, 3600)
+    rate_limit(f"sms:{body.phone_number}", 3, 3600)
+    res = await supabase("POST", "otp", body={"phone": body.phone_number, "channel": "sms"})
+    if res.status_code not in (200, 204):
+        raise HTTPException(400, "Could not send a code to this number")
+    return {"success": True}
+
+
+@app.post("/auth/phone/verify-otp")
+async def phone_login(body: PhoneLogin, request: Request):
+    rate_limit(f"code-ip:{client_ip(request)}", 20, 3600)
+    return await open_session("phone", await phone_uid(body.phone_number, body.code), request)
+
+# --------------------------------------------------------- linked logins
+
+
+async def link(wallet: asyncpg.Record, provider: str, uid: str, request: Request) -> dict:
     address = wallet["address"]
-    await log_event(address, "created" if created else "login", request)
-    return {
-        "address": address, "evm_address": address, "starknet_address": wallet["starknet_address"],
-        "token": make_token(address, "session", SESSION_HOURS * 3600),
-        "linked_socials": await linked(address), "has_pin": bool(wallet["pin_hash"]),
-    }
+    async with db.acquire() as conn, conn.transaction():
+        await conn.execute("select pg_advisory_xact_lock(hashtextextended($1, 0))", uid)
+        owner = await conn.fetchrow(FIND, provider, uid)
+        if owner and owner["address"] != address:
+            raise HTTPException(409, f"This {provider} account already has its own wallet")
+        await conn.execute(ADD_LOGIN, provider, uid, address)
+    await log_event(address, f"link:{provider}", request)
+    return {"success": True, "linked_socials": await linked(address)}
+
+
+@app.post("/wallet/link-social")
+async def link_social(body: LinkLogin, request: Request, claims: dict = Depends(session),
+                      wallet: asyncpg.Record = Depends(current_wallet)):
+    # A passkey can unlock the keys, so adding one needs the PIN when there is one
+    await step_up(claims, wallet, body.signing_grant, needs_pin=body.provider == "passkey")
+    return await link(wallet, body.provider, await prove(body), request)
+
+
+@app.post("/wallet/link-phone")
+async def link_phone(body: LinkPhone, request: Request, claims: dict = Depends(session),
+                     wallet: asyncpg.Record = Depends(current_wallet)):
+    await step_up(claims, wallet, body.signing_grant)
+    return await link(wallet, "phone", await phone_uid(body.phone_number, body.code), request)
+
+
+@app.delete("/wallet/unlink-social")
+async def unlink_social(body: Unlink, request: Request, claims: dict = Depends(session),
+                        wallet: asyncpg.Record = Depends(current_wallet)):
+    address = wallet["address"]
+    await step_up(claims, wallet, body.signing_grant)
+    async with db.acquire() as conn, conn.transaction():
+        # Locked, so two removals at once can't leave a wallet with no way in
+        await conn.execute("select 1 from wallet.wallets where address = $1 for update", address)
+        have = {r["provider"] for r in await conn.fetch(
+            "select provider from wallet.logins where address = $1", address)}
+        if body.provider not in have:
+            raise HTTPException(400, f"{body.provider} is not linked to this wallet")
+        if len(have) == 1:
+            raise HTTPException(400, "You can't remove your only way to sign in")
+        await conn.execute("delete from wallet.logins where address = $1 and provider = $2", address, body.provider)
+    await log_event(address, f"unlink:{body.provider}", request)
+    return {"success": True, "linked_socials": await linked(address)}
 
 # ---------------------------------------------------------------- account
 
@@ -290,9 +481,11 @@ async def me(wallet: asyncpg.Record = Depends(current_wallet)):
     }
 
 
+@app.get("/wallet/addresses")
 @app.get("/wallet/all-addresses")
 async def all_addresses(wallet: asyncpg.Record = Depends(current_wallet)):
     return {"evm": wallet["address"], "starknet": wallet["starknet_address"],
+            "solana": wallet["solana_address"], "stellar": wallet["stellar_address"],
             "wallet_type": "embedded", "has_mnemonic": True}
 
 # -------------------------------------------------------------------- PIN
@@ -310,9 +503,22 @@ class VerifyPin(BaseModel):
     pin: str = Field(max_length=6)
 
 
+class PasskeyGrant(BaseModel):
+    supabase_token: str = Field(max_length=8192)
+
+
+class ClearPin(BaseModel):
+    reset_grant: str
+
+
 class ResetPin(BaseModel):
     pin: str = Pin
     reset_grant: str
+
+
+def signing_grant(wallet: asyncpg.Record) -> dict:
+    return {"success": True, "expires_in": SIGNING_GRANT_SECONDS,
+            "signing_grant": make_token(wallet["address"], "sign", SIGNING_GRANT_SECONDS)}
 
 
 async def save_pin(address: str, pin: str, hold_seconds: int = 0, *, first: bool = False) -> None:
@@ -344,8 +550,17 @@ async def verify_pin(body: VerifyPin, wallet: asyncpg.Record = Depends(current_w
     if not wallet["pin_hash"]:
         raise HTTPException(400, "Set a PIN first")
     await check_pin(wallet, body.pin)
-    return {"success": True, "expires_in": SIGNING_GRANT_SECONDS,
-            "signing_grant": make_token(wallet["address"], "sign", SIGNING_GRANT_SECONDS)}
+    return signing_grant(wallet)
+
+
+@app.post("/wallet/passkey-signing-grant")
+async def passkey_grant(body: PasskeyGrant, wallet: asyncpg.Record = Depends(current_wallet)):
+    """Instead of the PIN: a passkey linked to this wallet, used in the last two minutes."""
+    uid = await supabase_uid("passkey", body.supabase_token)
+    if not await db.fetchval("select true from wallet.logins where provider = 'passkey' and uid = $1 and address = $2",
+                             uid, wallet["address"]):
+        raise HTTPException(403, "This passkey is not linked to your wallet")
+    return signing_grant(wallet)
 
 # ----------------------------------------------------- security questions
 
@@ -423,6 +638,19 @@ async def reset_pin(body: ResetPin, request: Request, wallet: asyncpg.Record = D
     await log_event(wallet["address"], "reset_pin", request)
     return {"success": True}
 
+
+@app.post("/wallet/reset-pin-clear")
+async def clear_pin(body: ClearPin, request: Request, wallet: asyncpg.Record = Depends(current_wallet)):
+    """Removes the PIN and the questions, to start over. Keys stay locked for a while."""
+    await use_grant(body.reset_grant, "reset", wallet["address"])
+    await db.execute(
+        "update wallet.wallets set pin_hash = null, pin_failed = 0, pin_locked_until = null, "
+        "security_questions = null, security_failed = 0, security_locked_until = null, "
+        "export_locked_until = now() + make_interval(secs => $2) where address = $1",
+        wallet["address"], float(RESET_HOLD_SECONDS))
+    await log_event(wallet["address"], "clear_pin", request)
+    return {"success": True}
+
 # ------------------------------------------------------------ key export
 
 
@@ -435,12 +663,8 @@ class ExportKey(BaseModel):
     signing_grant: str
 
 
-async def open_seed(wallet: asyncpg.Record, grant: str, event: str, request: Request, response: Response) -> str:
-    until = wallet["export_locked_until"]
-    if until and until > datetime.now(timezone.utc):
-        raise HTTPException(423, "Your wallet is locked for a while after a PIN reset, to protect your funds. "
-                                 f"It opens on {until:%d %b at %H:%M} UTC.")
-    await use_grant(grant, "sign", wallet["address"])
+def read_seed(wallet: asyncpg.Record) -> str:
+    """The only way a seed is opened. Refuses one that is not this wallet's own."""
     try:
         seed = VAULT.open(wallet["encrypted_seed"], wallet["address"])
         ok = keys.evm_key(seed)[0].lower() == wallet["address"]
@@ -449,6 +673,16 @@ async def open_seed(wallet: asyncpg.Record, grant: str, event: str, request: Req
     if not ok:
         print(f"[SECURITY] stored seed does not open for {wallet['address']}")
         raise HTTPException(409, "This wallet cannot be opened. Contact support.")
+    return seed
+
+
+async def open_seed(wallet: asyncpg.Record, grant: str, event: str, request: Request, response: Response) -> str:
+    until = wallet["export_locked_until"]
+    if until and until > datetime.now(timezone.utc):
+        raise HTTPException(423, "Your wallet is locked for a while after a PIN reset, to protect your funds. "
+                                 f"It opens on {until:%d %b at %H:%M} UTC.")
+    await use_grant(grant, "sign", wallet["address"])
+    seed = read_seed(wallet)
     await log_event(wallet["address"], event, request)
     response.headers["Cache-Control"] = "no-store"
     return seed
@@ -458,10 +692,10 @@ async def open_seed(wallet: asyncpg.Record, grant: str, event: str, request: Req
 async def export_key(body: ExportKey, request: Request, response: Response,
                      wallet: asyncpg.Record = Depends(current_wallet)):
     """The game calls this to unlock: it signs in the browser with this key."""
-    if body.chain_id != KEY_STARKNET and body.chain_id not in KEY_EVM:
+    if body.chain_id not in EXPORTS:
         raise HTTPException(400, "Unsupported network")
     seed = await open_seed(wallet, body.signing_grant, f"unlock:{body.chain_id}", request, response)
-    address, key = keys.starknet_key(seed) if body.chain_id == KEY_STARKNET else keys.evm_key(seed)
+    address, key = EXPORTS[body.chain_id](seed)
     return {"chain_id": body.chain_id, "address": address, "private_key": key}
 
 
@@ -470,4 +704,62 @@ async def export_seed(body: ExportSeed, request: Request, response: Response,
                       wallet: asyncpg.Record = Depends(current_wallet)):
     seed = await open_seed(wallet, body.signing_grant, "export_seed", request, response)
     return {"mnemonic": seed,
-            "addresses": {"evm": wallet["address"], "starknet": wallet["starknet_address"]}}
+            "addresses": {"evm": wallet["address"], "starknet": wallet["starknet_address"],
+                          "solana": wallet["solana_address"], "stellar": wallet["stellar_address"]}}
+
+# ------------------------------------------------- Starknet account setup
+
+
+_tasks: set[asyncio.Task] = set()   # kept, or Python may drop a running task
+
+
+def in_background(job) -> None:
+    task = asyncio.create_task(job)
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+async def deploy_wallet(wallet: asyncpg.Record) -> None:
+    try:
+        key = keys.starknet_key(read_seed(wallet))[1]
+        await starknet_deploy.deploy(db, wallet["address"], key)
+    except Exception as e:   # never let one wallet stop the rest
+        print(f"[starknet] {wallet['address']}: {e!r}")
+
+
+def start_deploy(wallet: asyncpg.Record) -> None:
+    if starknet_deploy.configured and wallet["starknet_status"] != "deployed":
+        in_background(deploy_wallet(wallet))
+
+
+@app.get("/wallet/starknet-status")
+async def starknet_status(wallet: asyncpg.Record = Depends(current_wallet)):
+    return {"address": wallet["starknet_address"], "network": starknet_deploy.NETWORK,
+            "status": wallet["starknet_status"] or "not_started", "tx": wallet["starknet_tx"]}
+
+
+@app.post("/wallet/deploy-starknet")
+async def deploy_starknet(wallet: asyncpg.Record = Depends(current_wallet)):
+    """Starts in the background; ask /wallet/starknet-status for the result."""
+    if not starknet_deploy.configured:
+        raise HTTPException(503, "Free Starknet setup is not switched on")
+    rate_limit(f"starknet:{wallet['address']}", 5, 3600)
+    start_deploy(wallet)
+    return {"status": wallet["starknet_status"] or "queued"}
+
+
+@app.post("/admin/starknet-provision-all")
+async def deploy_all(limit: int = 25, x_admin_key: str = Header("")):
+    """Sets up existing wallets, one after another. Repeat until queued is 0."""
+    if not ADMIN_KEY or not hmac.compare_digest(x_admin_key.encode(), ADMIN_KEY.encode()):
+        raise HTTPException(403, "Forbidden")
+    if not starknet_deploy.configured:
+        raise HTTPException(503, "Free Starknet setup is not switched on")
+    wallets = await db.fetch("select * from wallet.wallets where starknet_status is null or starknet_status = 'failed' "
+                             "order by created_at limit $1", max(1, min(limit, 200)))
+
+    async def run():
+        for w in wallets:
+            await deploy_wallet(w)
+    in_background(run())
+    return {"queued": len(wallets)}

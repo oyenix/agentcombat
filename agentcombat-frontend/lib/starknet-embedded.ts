@@ -4,7 +4,8 @@
  * The wallet service derives an Argent v0.4.0 account from the player's seed.
  * On Starknet an account is a contract, so its address exists before the
  * account does: it has to be deployed once, paid from its own STRK, before
- * it can sign or send. That happens here on first use.
+ * it can sign or send. That happens here on first use, unless the wallet
+ * service has already done it for free.
  *
  * Only ever loaded with a dynamic import(): starknet.js is large, and nobody
  * else needs it.

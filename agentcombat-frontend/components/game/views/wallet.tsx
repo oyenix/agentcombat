@@ -58,7 +58,7 @@ export function WalletView() {
   const network = useNetwork();
   const starknet = network.id === 'starknet';
   const [balance, setBalance] = useState<bigint | null>(null);
-  const [addresses, setAddresses] = useState<{ evm: string; starknet: string | null } | null>(null);
+  const [addresses, setAddresses] = useState<{ evm: string; starknet: string | null; solana: string | null; stellar: string | null } | null>(null);
   const [showSignIn, setShowSignIn] = useState(false);
   const [showPin, setShowPin] = useState(false);
   const [showSend, setShowSend] = useState(false);
@@ -222,16 +222,18 @@ export function WalletView() {
           </div>
 
           {/* other chains this seed controls */}
-          {addresses && (starknet || addresses.starknet) && (
+          {addresses && (starknet || addresses.starknet || addresses.solana || addresses.stellar) && (
             <div className="space-y-2 rounded-xl border border-border bg-card/40 p-4">
-              <div className="font-display text-sm font-bold tracking-wide">OTHER ADDRESS</div>
+              <div className="font-display text-sm font-bold tracking-wide">OTHER ADDRESSES</div>
               <p className="text-xs text-muted-foreground">
-                The same recovery phrase controls this one. On {network.label}, the game only uses
+                The same recovery phrase controls these. On {network.label}, the game only uses
                 the address above.
               </p>
               {starknet
                 ? <CopyField label="BASE" value={addresses.evm} />
                 : addresses.starknet && <CopyField label="STARKNET" value={addresses.starknet} />}
+              {addresses.solana && <CopyField label="SOLANA" value={addresses.solana} />}
+              {addresses.stellar && <CopyField label="STELLAR" value={addresses.stellar} />}
             </div>
           )}
 

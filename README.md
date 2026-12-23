@@ -173,7 +173,7 @@ agentcombat/
 │   │   └── routers/         REST + WebSocket API
 │   ├── tests/               engine + combat + market suites
 │   └── Dockerfile           Koyeb-ready
-├── agentcombat-wallet/      Google-login wallets: encrypted seeds, PIN, key export
+├── agentcombat-wallet/      social-login wallets: encrypted seeds, PIN, key export
 ├── render.yaml              one-click Render setup for the wallet service
 └── agentcombat-frontend/    Next.js app (all pages + combat renderer)
 ```
@@ -288,8 +288,8 @@ practice arena works with none of it).
 
 ### 3. Wallet service — one for both networks
 
-`agentcombat-wallet/` gives each Google login one wallet with a Base and a
-Starknet address. No other app uses these wallets.
+`agentcombat-wallet/` gives each login one wallet with Base, Starknet, Solana
+and Stellar addresses. No other app uses these wallets.
 
 1. Supabase project `isdziqgcwrrcwutfhcts` (herlux) holds the wallet, in its own
    private `wallet` schema. Turn on **Google** under
@@ -302,6 +302,11 @@ Starknet address. No other app uses these wallets.
 4. Open `/health` on the new address: it should say `{"ok":true}`.
 5. Website: set `NEXT_PUBLIC_WALLET_API` to that address, and
    `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` to the same Supabase project.
+
+Optional, all off until set (see `agentcombat-wallet/.env.example`): Telegram
+login, and a funder account that sets up players' Starknet accounts for free.
+Other logins (Discord, X, email, phone, passkeys...) work once they are switched on in
+Supabase, but the website only shows a Google button so far.
 
 ### 4. Frontend
 

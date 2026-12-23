@@ -20,7 +20,7 @@ import { getSupabase } from './supabase';
  *     PIN -> /wallet/verify-pin -> single-use signing grant (120s)
  *         -> /wallet/export-privatekey -> signing key (memory only)
  *
- * One login gives the player a Base and a Starknet address, from one seed.
+ * One login gives the player an address on every chain, all from one seed.
  * We unlock only the key for the network they're on.
  *
  * That key is kept in a module-local variable, never in localStorage,
@@ -46,6 +46,8 @@ export interface WalletSession {
   /** EVM address, also the account id */
   address: string;
   starknet_address?: string | null;
+  solana_address?: string | null;
+  stellar_address?: string | null;
   linked_socials: string[];
 }
 
@@ -215,6 +217,8 @@ async function walletLoginWithSupabaseToken(
     token: res.token,
     address: (res.evm_address ?? res.address).toLowerCase(),
     starknet_address: res.starknet_address ?? null,
+    solana_address: res.solana_address ?? null,
+    stellar_address: res.stellar_address ?? null,
     linked_socials: res.linked_socials ?? [],
   };
   saveSession(out);
@@ -363,7 +367,7 @@ export const walletApi = {
   me: (token: string) => req<WalletMe>('/wallet/me', { token }),
 
   addresses: (token: string) =>
-    req<{ evm: string; starknet: string | null;
+    req<{ evm: string; starknet: string | null; solana: string | null; stellar: string | null;
           wallet_type: string; has_mnemonic: boolean }>('/wallet/all-addresses', { token }),
 
   setPin: (token: string, pin: string, currentPin?: string) =>
