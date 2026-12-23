@@ -49,14 +49,14 @@ STEPS: list[Step] = [
     Step(
         id="move",
         title="Move",
-        text="Hold an arrow button to walk (A and D on a keyboard). Your strikes "
+        text="Push the stick left or right to walk (A and D on a keyboard). Your strikes "
              "only land when you are close enough.",
         highlight="move",
     ),
     Step(
         id="jump",
         title="Jump",
-        text="Tap JUMP (W on a keyboard). A quick punch passes under you while you "
+        text="Push the stick up to jump (W on a keyboard). A quick punch passes under you while you "
              "are in the air. Kicks and supers still catch you.",
         highlight="jump",
     ),
@@ -77,7 +77,7 @@ STEPS: list[Step] = [
     Step(
         id="skill",
         title="Skill",
-        text="Every fighter has one move nobody else has. Tap SKILL (U on a "
+        text="Every fighter has one move nobody else has. Pull the stick down (U on a "
              "keyboard) for Voltex's Blitz: a dash straight into a punch.",
         highlight="skill",
     ),
@@ -103,7 +103,7 @@ STEPS: list[Step] = [
     Step(
         id="super",
         title="Super",
-        text="Your special is fully charged. Press SUPER to unleash it — far more "
+        text="Your special is fully charged, so ATK is now SUPER. Press it to unleash it — far more "
              "damage than a heavy, but slow enough that a sharp opponent can block it.",
         highlight="super",
         freeze_on_super_ready=True,

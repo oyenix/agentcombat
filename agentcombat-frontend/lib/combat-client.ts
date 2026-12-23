@@ -113,11 +113,19 @@ export function pvpWsUrl(params: Record<string, string | number>): string {
 
 // ------------------------------------------------------------- settings
 
+export type ControlId = 'move' | 'atk' | 'def';
+/** Centre of each control as a share of the stage (0..1), and its size in px. */
+export type ControlLayout = Record<ControlId, { x: number; y: number; size: number }>;
+
+export const DEFAULT_LAYOUT: ControlLayout = {
+  move: { x: 0.13, y: 0.76, size: 136 },
+  atk: { x: 0.91, y: 0.74, size: 100 },
+  def: { x: 0.76, y: 0.84, size: 80 },
+};
+
 export interface CombatSettings {
-  swapButtons: boolean; // attack on the left, movement on the right
-  buttonSize: number; // px
+  layout: ControlLayout;
   buttonOpacity: number; // 0..1
-  buttonRaise: number; // px from bottom
   masterVolume: number; // 0..1
   sfx: boolean;
   haptics: boolean;
@@ -126,10 +134,8 @@ export interface CombatSettings {
 }
 
 export const DEFAULT_SETTINGS: CombatSettings = {
-  swapButtons: false,
-  buttonSize: 96,
+  layout: DEFAULT_LAYOUT,
   buttonOpacity: 0.85,
-  buttonRaise: 24,
   masterVolume: 0.7,
   sfx: true,
   haptics: true,

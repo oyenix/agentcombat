@@ -204,8 +204,10 @@ export function GuideView() {
             </p>
 
             <Card title="Moving">
-              <div><b className="text-foreground">Hold ◀ ▶</b> — walk. Strikes miss if you are too far apart; every strike also steps you in.</div>
-              <div><b className="text-foreground">JUMP</b> — a light punch passes under you. Kicks and supers still catch you, and you can&apos;t attack or block in the air. Costs 10 stamina.</div>
+              <div><b className="text-foreground">Stick left / right</b> — walk. Strikes miss if you are too far apart; every strike also steps you in.</div>
+              <div><b className="text-foreground">Stick up</b> — jump. A light punch passes under you. Kicks and supers still catch you, and you can&apos;t attack or block in the air. Costs 10 stamina.</div>
+              <div><b className="text-foreground">Stick down</b> — your fighter&apos;s skill, once it has recharged.</div>
+              <div><b className="text-foreground">Your own layout</b> — Combat → Settings → Arrange buttons. Drag, resize, save.</div>
               <div><b className="text-foreground">Keyboard</b> — A / D walk, W jump, J punch, K kick, L defend, U skill, I super.</div>
             </Card>
 
@@ -266,8 +268,8 @@ export function GuideView() {
             <H id="super" icon={Flame}>The super meter</H>
             <Card>
               <p>
-                The orange bar under your stamina charges as you fight. When it fills, a third
-                button appears mid-screen: <b className="text-warning">SUPER</b>.
+                The orange bar under your stamina charges as you fight. When it fills, your
+                ATK button turns into <b className="text-warning">SUPER</b> until you use it.
               </p>
               <div className="pt-2">
                 <Row k="Charge per damage dealt" v="+1.25" />
@@ -342,7 +344,7 @@ export function GuideView() {
 
             <Card title="Every fighter has their own skill and super">
               <p className="pb-2">
-                Tap SKILL (U on a keyboard); it recharges after each use. SUPER (I) needs a full
+                Pull the stick down (U on a keyboard) for the skill; it recharges after each use. SUPER (I) needs a full
                 meter. Every skill strike and every super can be blocked or parried.
               </p>
               {Object.values(AVATARS).map((a) => (

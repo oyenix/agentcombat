@@ -45,7 +45,7 @@ export const LESSONS: Lesson[] = [
   {
     id: 'move',
     title: 'Move',
-    instruction: 'HOLD an arrow button to walk forward or back.',
+    instruction: 'PUSH the stick left or right to walk.',
     detail:
       'Strikes only land when you are close enough. Step in to attack, step back to make theirs miss.',
     highlight: 'move',
@@ -56,7 +56,7 @@ export const LESSONS: Lesson[] = [
   {
     id: 'jump',
     title: 'Jump',
-    instruction: 'TAP the JUMP button.',
+    instruction: 'PUSH the stick up.',
     detail:
       'A punch passes under you while you are in the air. Kicks and supers still catch you, and you cannot block or attack until you land.',
     highlight: 'jump',
@@ -90,7 +90,7 @@ export const LESSONS: Lesson[] = [
   {
     id: 'skill',
     title: 'Skill',
-    instruction: 'TAP the SKILL button.',
+    instruction: 'PULL the stick down.',
     detail: 'Every fighter has one move nobody else has. It recharges after each use.',
     highlight: 'skill',
     icon: Sparkles,
@@ -137,9 +137,9 @@ export const LESSONS: Lesson[] = [
   {
     id: 'super',
     title: 'Super',
-    instruction: 'Land hits to charge the orange bar, then hit SUPER.',
+    instruction: 'Land hits to charge the orange bar, then press SUPER.',
     detail:
-      'Landing and taking damage charges your special. At full, a third button appears: a huge strike that beats a normal guard. It winds up slowly though — a sharp opponent can still block it, and a perfect parry cancels it completely.',
+      'Landing and taking damage charges your special. At full, your ATK button turns into SUPER: a huge strike that beats a normal guard. It winds up slowly though — a sharp opponent can still block it, and a perfect parry cancels it completely.',
     highlight: 'super',
     icon: Flame,
     need: 1,

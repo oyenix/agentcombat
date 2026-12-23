@@ -9,6 +9,7 @@ import {
 } from '@/lib/combat-client';
 import { onchain } from '@/lib/actions';
 import { useNetwork } from '@/lib/network';
+import { FightControls, LayoutEditor, Stepper } from '@/components/game/fight-controls';
 import { StakePanel } from '@/components/game/stake-panel';
 import { NetworkSwitcher } from '@/components/game/network-switcher';
 import { fmtAmount } from '@/lib/price';
@@ -19,10 +20,9 @@ import { AVATARS, DEFAULT_FIGHTER, TRAINING_OPPONENT } from '@/lib/avatars';
 import { api } from '@/lib/api';
 import { useWallet } from '@/lib/wallet';
 import { Button } from '@/components/ui/button';
-import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import Link from 'next/link';
-import { Settings, X, Swords, Shield, Star, ChevronUp, ChevronLeft, ChevronRight, ChevronsUp, Coins, Loader2, Flame, ArrowRight, Check, Dumbbell, Sparkles } from 'lucide-react';
+import { Settings, X, Swords, Star, ChevronUp, ChevronLeft, Coins, Loader2, Flame, ArrowRight, Check, Dumbbell, Move } from 'lucide-react';
 import { useLandscapeGameMode } from '@/lib/game-mode';
 import { FighterStage, type FighterStageHandle } from '@/components/game/fighter-stage';
 import { PixelFx, type PixelFxHandle } from '@/components/game/pixel-fx';
@@ -191,6 +191,8 @@ export function CombatView({ tutorial = false, pvp = false }: {
   const { symbol } = useNetwork();
   const [settings, setSettings] = useState<CombatSettings>(loadSettings);
   const [showSettings, setShowSettings] = useState(false);
+  /** the screen where players arrange their fight buttons */
+  const [editing, setEditing] = useState(false);
   const [phase, setPhase] = useState<'setup' | 'connecting' | 'queue' | 'countdown' | 'fight' | 'result'>('setup');
   // --- PvP ---
   const [opponent, setOpponent] = useState<OpponentInfo | null>(null);
@@ -1210,11 +1212,8 @@ export function CombatView({ tutorial = false, pvp = false }: {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2.5 text-xs">
-                        <span className="shrink-0 text-muted-foreground">Difficulty</span>
-                        <Slider value={[difficulty]} min={40} max={90} step={5}
-                          onValueChange={([v]) => setDifficulty(v)} className="min-w-0 flex-1" />
-                        <span className="w-6 shrink-0 tabular-nums">{difficulty}</span>
+                      <div className="text-xs">
+                        <Stepper label="Difficulty" value={difficulty} min={40} max={90} step={5} onChange={setDifficulty} />
                       </div>
                         </>
                       )}
@@ -1406,106 +1405,26 @@ export function CombatView({ tutorial = false, pvp = false }: {
 
       {/* controls: one thumb moves, the other fights */}
       {phase === 'fight' && !state?.over && (
-        <>
-          {([
-            { label: 'BACK', key: 'A', icon: ChevronLeft, group: 'move', at: 0, scale: 0.72, lit: highlight === 'move',
-              onDown: () => walk(-1, true), onUp: () => walk(-1, false) },
-            { label: 'WALK', key: 'D', icon: ChevronRight, group: 'move', at: 1, scale: 0.72, lit: highlight === 'move',
-              onDown: () => walk(1, true), onUp: () => walk(1, false) },
-            { label: 'JUMP', key: 'W', icon: ChevronsUp, group: 'move', at: 0.5, up: true, scale: 0.72, lit: highlight === 'jump',
-              onDown: jump },
-            { label: 'DEF', key: 'L', icon: Shield, group: 'fight', at: 1, scale: 0.86, lit: highlight === 'def', onDown: defend },
-            ...(me && me.skill_ready_at !== null ? [{
-              label: 'SKILL', key: 'U', icon: Sparkles, group: 'fight', at: 0, up: true, scale: 0.72,
-              lit: highlight === 'skill', onDown: skill,
-              wait: Math.max(0, me.skill_ready_at - now), waitMax: Math.max(me.skill_cd, 3000),
-            }] : []),
-            { label: 'ATK', key: 'J K', icon: Swords, group: 'fight', at: 0, scale: 1, lit: highlight === 'atk' || highlight === 'atk-hold',
-              onDown: attackDown, onUp: attackUp },
-          ] as {
-            label: string; key: string; icon: typeof Shield; group: 'move' | 'fight'; at: number;
-            up?: boolean; scale: number; lit: boolean; onDown: () => void; onUp?: () => void;
-            wait?: number; waitMax?: number;
-          }[]).map((b) => {
-            const fight = b.group === 'fight';
-            const side = fight !== settings.swapButtons ? 'right' : 'left';
-            const size = settings.buttonSize * b.scale;
-            const pad = settings.buttonSize * 0.72 + 10;
-            // arrows must keep pointing the right way on either side
-            const slot = !fight && side === 'right' ? 1 - b.at : b.at;
-            const offset = fight ? slot * (settings.buttonSize + 12) : slot * pad;
-            const lift = !b.up ? 0 : fight ? settings.buttonSize + 12 : pad;
-            const colour = fight && b.label === 'ATK' ? 'accent' : 'primary';
-            const release = (e: React.PointerEvent) => { e.preventDefault(); b.onUp?.(); };
-            return (
-              <button
-                key={b.label}
-                aria-label={b.label}
-                onContextMenu={(e) => e.preventDefault()}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  // keep the release even if the thumb slides off the button
-                  e.currentTarget.setPointerCapture?.(e.pointerId);
-                  b.onDown();
-                }}
-                onPointerUp={release}
-                onPointerCancel={release}
-                className={cn(
-                  'pixel-frame absolute z-20 flex touch-none flex-col items-center justify-center gap-0.5 bg-card/40 backdrop-blur-sm active:translate-y-[3px]',
-                  colour === 'accent' ? 'text-accent active:bg-accent/25' : 'text-primary active:bg-primary/25',
-                  // the tutorial points at the exact button it's talking about
-                  b.lit && 'bg-warning/30 outline outline-4 outline-offset-4 outline-warning',
-                )}
-                style={{
-                  [side]: 20 + offset,
-                  bottom: `calc(${settings.buttonRaise + lift}px + env(safe-area-inset-bottom))`,
-                  width: size, height: size,
-                  opacity: settings.buttonOpacity,
-                  ['--px-edge' as any]: `hsl(var(--${colour}))`,
-                } as any}
-              >
-                {b.wait ? (
-                  <>
-                    {/* recharging: the shade drains as it comes back */}
-                    <span className="pointer-events-none absolute inset-x-0 top-0 bg-black/70"
-                      style={{ height: `${Math.min(1, b.wait / b.waitMax!) * 100}%` }} />
-                    <span className="relative font-pixel pixel-text text-sm tabular-nums">
-                      {Math.ceil(b.wait / 1000)}
-                    </span>
-                  </>
-                ) : <b.icon className="h-6 w-6" />}
-                <span className="relative font-pixel pixel-text text-[8px]">{b.label}</span>
-                {/* only where there's a keyboard to press */}
-                <span className="hidden text-[9px] text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:block">{b.key}</span>
-                {b.lit && highlight === 'atk-hold' && b.label === 'ATK' && (
-                  <span className="absolute -top-6 whitespace-nowrap font-pixel pixel-text text-[8px] text-warning">
-                    HOLD
-                  </span>
-                )}
-              </button>
-            );
-          })}
-
-          {/* SUPER — only exists once you've earned it, centred so it
-              can't be fat-fingered instead of ATK/DEF */}
-          {me?.super_ready && (
-            <button
-              onPointerDown={(e) => { e.preventDefault(); unleashSuper(); }}
-              className={cn(
-                'pixel-frame absolute left-1/2 z-20 flex -translate-x-1/2 flex-col items-center justify-center gap-0.5 bg-warning/25 px-5 py-2 text-warning active:translate-y-[3px] active:bg-warning/40',
-                highlight === 'super' && 'bg-warning/30 outline outline-4 outline-offset-4 outline-warning',
-              )}
-              style={{
-                bottom: `calc(${settings.buttonRaise}px + env(safe-area-inset-bottom))`,
-                opacity: settings.buttonOpacity,
-                ['--px-edge' as any]: 'hsl(var(--warning))',
-              } as any}
-            >
-              <Flame className="h-6 w-6 animate-px-blink" />
-              <span className="font-pixel pixel-text text-[8px]">SUPER</span>
-            </button>
-          )}
-        </>
+        <FightControls
+          layout={settings.layout} opacity={settings.buttonOpacity} stage={stageBox} rotated={rotated}
+          // a lesson that asks for a normal attack must be able to get one
+          superReady={!!me?.super_ready && highlight !== 'atk' && highlight !== 'atk-hold'} highlight={highlight}
+          skillWait={me && me.skill_ready_at !== null
+            ? Math.max(0, Math.ceil((me.skill_ready_at - now) / 1000)) : null}
+          onWalk={walk} onJump={jump} onSkill={skill}
+          onAttackDown={attackDown} onAttackUp={attackUp} onSuper={unleashSuper} onDefend={defend}
+        />
+      )}
+      {editing && (
+        <LayoutEditor
+          layout={settings.layout} opacity={settings.buttonOpacity} stage={stageBox} rotated={rotated}
+          onClose={() => setEditing(false)}
+          onSave={(layout, buttonOpacity) => {
+            update({ layout, buttonOpacity });
+            setEditing(false);
+            toast.success('Buttons saved');
+          }}
+        />
       )}
 
       {/* coaching overlay — only during training, only while fighting */}
@@ -1535,10 +1454,12 @@ export function CombatView({ tutorial = false, pvp = false }: {
         <div className="absolute inset-y-0 right-0 z-50 w-80 space-y-5 overflow-y-auto border-l border-border bg-card/95 p-5 backdrop-blur">
           <div className="flex items-center justify-between">
             <h3 className="font-display text-lg font-bold text-steel">SETTINGS</h3>
-            <button onClick={() => setShowSettings(false)}><X className="h-5 w-5" /></button>
+            <button aria-label="Close settings" onClick={() => setShowSettings(false)}><X className="h-5 w-5" /></button>
           </div>
+          <Button className="w-full font-display" onClick={() => { setShowSettings(false); setEditing(true); }}>
+            <Move className="mr-2 h-4 w-4" /> ARRANGE BUTTONS
+          </Button>
           {[
-            ['Left-handed (attack on the left)', settings.swapButtons, (v: boolean) => update({ swapButtons: v })],
             ['Sound effects', settings.sfx, (v: boolean) => update({ sfx: v })],
             ['Haptics', settings.haptics, (v: boolean) => update({ haptics: v })],
             ['Screen shake', settings.screenShake, (v: boolean) => update({ screenShake: v })],
@@ -1548,17 +1469,10 @@ export function CombatView({ tutorial = false, pvp = false }: {
               <span>{label}</span><Switch checked={val} onCheckedChange={fn} />
             </div>
           ))}
-          {[
-            ['Volume', settings.masterVolume * 100, 0, 100, (v: number) => update({ masterVolume: v / 100 })],
-            ['Button size', settings.buttonSize, 64, 140, (v: number) => update({ buttonSize: v })],
-            ['Button opacity', settings.buttonOpacity * 100, 30, 100, (v: number) => update({ buttonOpacity: v / 100 })],
-            ['Button height', settings.buttonRaise, 8, 120, (v: number) => update({ buttonRaise: v })],
-          ].map(([label, val, min, max, fn]: any) => (
-            <div key={label} className="space-y-1.5 text-sm">
-              <span>{label}</span>
-              <Slider value={[val]} min={min} max={max} onValueChange={([v]) => fn(v)} />
-            </div>
-          ))}
+          <div className="text-sm">
+            <Stepper label="Volume" value={Math.round(settings.masterVolume * 100)} min={0} max={100} step={10} unit="%"
+              onChange={(v) => update({ masterVolume: v / 100 })} />
+          </div>
         </div>
       )}
       </div>
