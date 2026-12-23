@@ -270,7 +270,8 @@ The backend ships with a production `Dockerfile` (see `agentcombat-backend/`).
 | Variable | Value |
 |---|---|
 | `NETWORK` | `base` or `starknet` |
-| `DATABASE_URL` | Supabase **session pooler** string as `postgresql+asyncpg://...` |
+| `DATABASE_URL` | Supabase **transaction pooler** string (port 6543) |
+| `DATABASE_SCHEMA` | `game_base` or `game_starknet`: a private area, so both networks and the wallet can share one database |
 | `RPC_URL` | Base RPC |
 | `CHAIN_ID` | `84532` (Sepolia) or `8453` (mainnet) |
 | `AGENT_NFT_ADDRESS` … `SHOP_ADDRESS` | from the deploy output |

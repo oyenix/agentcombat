@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 from typing import Literal
 
@@ -7,6 +8,10 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     # Database — Supabase Postgres in prod, sqlite for local dev
     database_url: str = "sqlite+aiosqlite:///./agent_arena.db"
+    # Postgres schema for this instance's tables, e.g. "game_base". Set it when the
+    # database is shared: it keeps the tables apart from others, and out of "public",
+    # which Supabase serves to anyone with the public key. Empty = "public".
+    database_schema: str = ""
 
     # Which chain THIS instance serves: "base" or "starknet". Agent, battle
     # and game ids restart at 1 on every chain, so each network runs its own
@@ -81,4 +86,7 @@ def get_settings() -> Settings:
     # asyncpg rejects sslmode=; Supabase pooler is SSL regardless
     url = url.replace("?sslmode=require", "").replace("&sslmode=require", "")
     s.database_url = url
+    s.database_schema = s.database_schema.strip()
+    if not re.fullmatch(r"([a-z][a-z0-9_]{0,40})?", s.database_schema):
+        raise RuntimeError("DATABASE_SCHEMA may only use a-z, 0-9 and _")
     return s

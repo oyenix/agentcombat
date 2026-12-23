@@ -12,6 +12,7 @@ Supabase notes — the two classic 500-makers:
 
 from uuid import uuid4
 
+from sqlalchemy import MetaData, text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -23,8 +24,12 @@ from sqlalchemy.pool import NullPool
 from .config import get_settings
 
 
+_postgres = get_settings().database_url.startswith("postgresql")
+_schema = get_settings().database_schema if _postgres else ""
+
+
 class Base(DeclarativeBase):
-    pass
+    metadata = MetaData(schema=_schema or None)
 
 
 def _make_engine():
@@ -55,4 +60,11 @@ async def get_db() -> AsyncSession:
 
 async def init_db() -> None:
     async with engine.begin() as conn:
+        if _schema:
+            await conn.execute(text(f"create schema if not exists {_schema}"))
         await conn.run_sync(Base.metadata.create_all)
+        if _postgres:
+            # Closed to Supabase's public key. This server owns the tables, so it still
+            # has full access.
+            for table in Base.metadata.sorted_tables:
+                await conn.execute(text(f"alter table {table.fullname} enable row level security"))
