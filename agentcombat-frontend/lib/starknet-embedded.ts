@@ -4,8 +4,7 @@
  * The wallet service derives an Argent v0.4.0 account from the player's seed.
  * On Starknet an account is a contract, so its address exists before the
  * account does: it has to be deployed once, paid from its own STRK, before
- * it can sign or send. That happens here on first use, unless the wallet
- * service has already deployed it.
+ * it can sign or send. That happens here on first use.
  *
  * Only ever loaded with a dynamic import(): starknet.js is large, and nobody
  * else needs it.
@@ -15,7 +14,7 @@ import {
 } from 'starknet';
 import type { Call } from './starknet';
 
-/** Must match the wallet service's STARKNET_ACCOUNT_CLASS_HASH. */
+/** Must match ARGENT_CLASS in agentcombat-wallet/keys.py. */
 const ARGENT_CLASS = '0x036078334509b514626504edc9fb252328d1a240e4e948bef8d0c08dff45927f';
 
 /** Argent v0.4 wants [1 signer, type 0 = Starknet key, pubkey, r, s]. */

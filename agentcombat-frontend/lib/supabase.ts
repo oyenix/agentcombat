@@ -6,9 +6,8 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  * Supabase is used only as the OAuth broker for the embedded wallet: it runs
  * the Google sign-in and hands us an access_token, which the wallet service
  * verifies against /auth/v1/user. It must be the same Supabase project the
- * wallet service is configured with (its SUPABASE_URL, or one listed in
- * EXTRA_SUPABASE_PROJECTS) — otherwise login fails with
- * "Supabase project not allowed".
+ * wallet service is configured with (its SUPABASE_URL), or every login is
+ * refused.
  *
  * Implicit flow, not PKCE: Supabase sends the access_token straight back in
  * the callback URL's #hash. PKCE needs a code verifier saved in localStorage

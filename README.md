@@ -173,6 +173,8 @@ agentcombat/
 │   │   └── routers/         REST + WebSocket API
 │   ├── tests/               engine + combat + market suites
 │   └── Dockerfile           Koyeb-ready
+├── agentcombat-wallet/      Google-login wallets: encrypted seeds, PIN, key export
+├── render.yaml              one-click Render setup for the wallet service
 └── agentcombat-frontend/    Next.js app (all pages + combat renderer)
 ```
 
@@ -284,7 +286,24 @@ Local dev instead: `pip install -r requirements.txt && uvicorn
 app.main:app --reload` (add `--port 8001` for the Starknet instance; SQLite by default, chain env optional — the
 practice arena works with none of it).
 
-### 3. Frontend
+### 3. Wallet service — one for both networks
+
+`agentcombat-wallet/` gives each Google login one wallet with a Base and a
+Starknet address. No other app uses these wallets.
+
+1. Supabase project `isdziqgcwrrcwutfhcts` (herlux) holds the wallet, in its own
+   private `wallet` schema. Turn on **Google** under
+   Authentication → Providers, and add `https://<your site>/auth/callback` to
+   Authentication → URL Configuration → Redirect URLs.
+2. Render → **New → Blueprint** → this repo. Fill in `DATABASE_URL` (session
+   pooler string); the rest is in `render.yaml`. Missing tables are created on start.
+3. **Back up `WALLET_ENC_KEY`** from Render's Environment page. Without it no
+   wallet can be opened again. Never change it once players exist.
+4. Open `/health` on the new address: it should say `{"ok":true}`.
+5. Website: set `NEXT_PUBLIC_WALLET_API` to that address, and
+   `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` to the same Supabase project.
+
+### 4. Frontend
 
 ```bash
 cd agentcombat-frontend
@@ -312,6 +331,9 @@ cd agentcombat-backend
 python tests/test_networks.py # signatures, listeners, purchases on both networks
 python tests/test_engine.py   # deterministic sim: balance, determinism, tiers
 python tests/test_combat.py   # realtime: anti-mash, rate caps, parries
+
+cd ../agentcombat-wallet      # needs an empty local Postgres
+TEST_DATABASE_URL=postgresql://postgres@localhost:5433/postgres python tests/test_wallet.py
 ```
 
 ## License

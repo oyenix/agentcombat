@@ -20,7 +20,7 @@ import { getSupabase } from './supabase';
  *     PIN -> /wallet/verify-pin -> single-use signing grant (120s)
  *         -> /wallet/export-privatekey -> signing key (memory only)
  *
- * One login gives the player an address on every chain, all from one seed.
+ * One login gives the player a Base and a Starknet address, from one seed.
  * We unlock only the key for the network they're on.
  *
  * That key is kept in a module-local variable, never in localStorage,
@@ -31,13 +31,11 @@ import { getSupabase } from './supabase';
  * leaves it; until that exists this is the only workable design.
  */
 
-const WALLET_API =
-  process.env.NEXT_PUBLIC_WALLET_API ||
-  'https://thoughtful-carmencita-faucetdrops-02a54589.koyeb.app';
+/** agentcombat-wallet. No fallback: a login must never go to another service. */
+const WALLET_API = (process.env.NEXT_PUBLIC_WALLET_API ?? '').replace(/\/$/, '');
 
 /** Ids the wallet service uses to pick which key to export. The EVM key is the
- *  same on every EVM chain, so Base mainnet's id also covers Base Sepolia,
- *  which the service doesn't list. */
+ *  same on every EVM chain, so this also covers Base Sepolia. */
 const KEY_EVM = 8453;
 const KEY_STARKNET = 902;
 
@@ -48,14 +46,12 @@ export interface WalletSession {
   /** EVM address, also the account id */
   address: string;
   starknet_address?: string | null;
-  solana_address?: string | null;
-  stellar_address?: string | null;
   linked_socials: string[];
 }
 
 export interface WalletMe {
   address: string;
-  wallet_type: 'embedded' | 'external';
+  wallet_type: 'embedded';
   linked_socials: string[];
   created_at: string;
   has_pin: boolean;
@@ -139,6 +135,7 @@ async function req<T>(
   path: string,
   opts: { method?: string; body?: unknown; token?: string } = {},
 ): Promise<T> {
+  if (!WALLET_API) throw new Error('Google sign-in is not configured: set NEXT_PUBLIC_WALLET_API.');
   const res = await fetch(`${WALLET_API}${path}`, {
     method: opts.method ?? 'GET',
     cache: 'no-store',
@@ -166,7 +163,7 @@ async function req<T>(
 
 // ----------------------------------------------------------- social login
 
-export type SocialProvider = 'google' | 'twitter' | 'discord' | 'github';
+export type SocialProvider = 'google';
 
 /**
  * Social login goes through Supabase OAuth, which is what the wallet service
@@ -218,8 +215,6 @@ async function walletLoginWithSupabaseToken(
     token: res.token,
     address: (res.evm_address ?? res.address).toLowerCase(),
     starknet_address: res.starknet_address ?? null,
-    solana_address: res.solana_address ?? null,
-    stellar_address: res.stellar_address ?? null,
     linked_socials: res.linked_socials ?? [],
   };
   saveSession(out);
@@ -368,7 +363,7 @@ export const walletApi = {
   me: (token: string) => req<WalletMe>('/wallet/me', { token }),
 
   addresses: (token: string) =>
-    req<{ evm: string; starknet: string | null; solana: string | null; stellar: string | null;
+    req<{ evm: string; starknet: string | null;
           wallet_type: string; has_mnemonic: boolean }>('/wallet/all-addresses', { token }),
 
   setPin: (token: string, pin: string, currentPin?: string) =>
@@ -415,21 +410,6 @@ export const walletApi = {
   resetPin: (token: string, pin: string, resetGrant: string) =>
     req<{ success: boolean }>('/wallet/reset-pin', {
       method: 'POST', token, body: { pin, reset_grant: resetGrant },
-    }),
-
-  /** Supabase providers send `supabase_token`; telegram/farcaster send `credential`. */
-  linkSocial: (
-    token: string,
-    provider: string,
-    auth: { supabase_token: string } | { credential: string },
-  ) =>
-    req<{ linked_socials: string[] }>('/wallet/link-social', {
-      method: 'POST', token, body: { provider, ...auth },
-    }),
-
-  unlinkSocial: (token: string, provider: string) =>
-    req<{ linked_socials: string[] }>('/wallet/unlink-social', {
-      method: 'DELETE', token, body: { provider },
     }),
 };
 

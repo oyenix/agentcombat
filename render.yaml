@@ -1,0 +1,20 @@
+# Render Blueprint for the wallet service only (New -> Blueprint).
+# Render makes the three secrets itself. Copy WALLET_ENC_KEY to a safe place
+# before the first player signs in: if it is lost, every wallet is lost.
+services:
+  - type: web
+    name: agentcombat-wallet
+    runtime: docker
+    rootDir: agentcombat-wallet
+    dockerfilePath: ./Dockerfile
+    plan: free            # sleeps when idle, so the first login can take a minute
+    region: frankfurt     # Render's closest region to the database (Supabase eu-west-1, Ireland)
+    healthCheckPath: /health
+    envVars:
+      - { key: WALLET_ENC_KEY, generateValue: true }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: PIN_PEPPER, generateValue: true }
+      - { key: DATABASE_URL, sync: false }  # Render asks for it: session pooler string
+      - { key: SUPABASE_URL, value: "https://isdziqgcwrrcwutfhcts.supabase.co" }
+      - { key: SUPABASE_ANON_KEY, value: sb_publishable_88NQlV6y51PtRX0Jwmf4UQ_3pg2l0w8 }  # public by design
+      - { key: CORS_ORIGINS, value: "https://agentcombat.xyz,https://www.agentcombat.xyz,http://localhost:3000" }
