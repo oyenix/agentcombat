@@ -1,4 +1,4 @@
-"""Signature abilities — one per fighter, used by pulling the stick down.
+"""Signature abilities — one per fighter, used by swiping down.
 
 Two shapes:
   strike  has a wind-up like any attack, so it can be blocked, parried and

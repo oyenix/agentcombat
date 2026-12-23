@@ -156,11 +156,6 @@ class RoomManager:
             room.match.input_attack(slot, "heavy" if heavy else "light")
         elif kind == "defend":
             room.match.input_defend(slot)
-        elif kind == "move":
-            # sent from the player's own (mirrored) point of view
-            d = msg.get("dir")
-            if type(d) is int:
-                room.match.input_move(slot, d if slot == 0 else -d)
         elif kind == "jump":
             room.match.input_jump(slot)
         elif kind == "skill":
@@ -221,6 +216,9 @@ class RoomManager:
                     # engine, stamped at the frozen timestamp.
                     pass
                 else:
+                    # players don't steer; a bot does its own footwork
+                    for slot in {0, 1} - {b.who for b in room.bots}:
+                        m.close_in(slot)
                     m.tick(dt)
                     for bot in room.bots:
                         bot.update()

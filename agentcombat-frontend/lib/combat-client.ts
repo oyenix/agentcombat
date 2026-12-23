@@ -113,14 +113,13 @@ export function pvpWsUrl(params: Record<string, string | number>): string {
 
 // ------------------------------------------------------------- settings
 
-export type ControlId = 'move' | 'atk' | 'def';
+export type ControlId = 'atk' | 'def';
 /** Centre of each control as a share of the stage (0..1), and its size in px. */
 export type ControlLayout = Record<ControlId, { x: number; y: number; size: number }>;
 
 export const DEFAULT_LAYOUT: ControlLayout = {
-  move: { x: 0.13, y: 0.76, size: 136 },
-  atk: { x: 0.91, y: 0.74, size: 100 },
-  def: { x: 0.76, y: 0.84, size: 80 },
+  atk: { x: 0.9, y: 0.76, size: 112 },
+  def: { x: 0.1, y: 0.76, size: 100 },
 };
 
 export interface CombatSettings {

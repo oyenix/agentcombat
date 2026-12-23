@@ -199,6 +199,22 @@ def test_doing_nothing_loses():
     print("PASS doing nothing loses")
 
 
+def test_players_walk_in_by_themselves():
+    for who in (0, 1):
+        m = CombatMatch(stats(1, 0), stats(2, 1), seed=1)
+        m.f[0].x, m.f[1].x = 200.0, 800.0
+        for _ in range(60):
+            m.close_in(who)
+            m.tick(50)
+        assert TUNING["min_gap"] < m.gap <= TUNING["close_in_to"], m.gap
+        assert m.f[1 - who].x == (800.0, 200.0)[who], "only the player walks"
+        m.input_attack(who, "light")
+        for _ in range(12):
+            m.tick(50)
+        assert m.f[1 - who].hp < m.f[1 - who].max_hp
+    print("PASS players walk in by themselves")
+
+
 def test_player_events_reach_clients():
     """Inputs land between ticks; the next state must still carry them."""
     import asyncio
@@ -220,6 +236,8 @@ def test_player_events_reach_clients():
         room.humans, room.started = {0: ws}, True
         task = asyncio.create_task(mgr._run(room))
         await ws.fight.wait()
+        await mgr.handle_input(room, 0, {"type": "move", "dir": -1})  # nobody steers
+        assert room.match.f[0].move_dir == 0
         await mgr.handle_input(room, 0, {"type": "jump"})
         await asyncio.sleep(0.9)
         await mgr.handle_input(room, 0, {"type": "attack", "heavy": False})
@@ -234,6 +252,7 @@ def test_player_events_reach_clients():
 if __name__ == "__main__":
     test_player_events_reach_clients()
     test_movement()
+    test_players_walk_in_by_themselves()
     test_mirrored_view()
     test_doing_nothing_loses()
     test_match_completes_with_winner()

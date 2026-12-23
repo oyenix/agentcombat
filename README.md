@@ -22,17 +22,17 @@ of the network you're playing on: ETH on Base, STRK on Starknet.
 ### The fight
 
 On a phone the lobby is upright; the screen turns to landscape when the
-countdown starts. One thumb
-moves, the other fights:
+countdown starts. There are two
+buttons, ATTACK and DEFEND; swipes do the rest:
 
-- **Stick left / right** — walk. Strikes miss when you are too far apart, and hits knock
-  fighters back.
-- **Stick down: skill** and **SUPER** (ATK turns into it when the meter is
+- **Moving is automatic** — a fighter walks back into range after a knockback.
+  Strikes thrown from too far away miss.
+- **Swipe down: skill** and **SUPER** (ATK turns into it when the meter is
   full) — unique to each fighter; both rule tables are in
   `agentcombat-backend/app/combat/abilities.py`. Every fight
   needs an agent the wallet owns. It fights plain, without a skill, until
   the wallet buys or redeems a fighter; leagues and multiplayer need one. In solo you pick the opponent.
-- **Stick up: jump** — a light punch passes under you; kicks and supers don't. You
+- **Swipe up: jump** — a light punch passes under you; kicks and supers don't. You
   can't attack or block in the air.
 - **ATTACK** — tap for a *light* stretching punch, hold ≥350ms for a
   *heavy* kick (slower wind-up, +80% damage, punches through sloppy blocks).
@@ -43,7 +43,7 @@ moves, the other fights:
 
 Players drag and resize the controls in Settings → Arrange buttons.
 
-On a keyboard: A/D walk, W jump, J punch, K kick, L defend, U skill, I super.
+On a keyboard: W jump, J punch, K kick, L defend, U skill, I super.
 
 Positions, reach and hits are all decided by the server; the client only
 draws them.

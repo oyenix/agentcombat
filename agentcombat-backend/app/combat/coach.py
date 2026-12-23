@@ -47,16 +47,9 @@ class Step:
 
 STEPS: list[Step] = [
     Step(
-        id="move",
-        title="Move",
-        text="Push the stick left or right to walk (A and D on a keyboard). Your strikes "
-             "only land when you are close enough.",
-        highlight="move",
-    ),
-    Step(
         id="jump",
         title="Jump",
-        text="Push the stick up to jump (W on a keyboard). A quick punch passes under you while you "
+        text="Swipe up anywhere to jump (W on a keyboard). A quick punch passes under you while you "
              "are in the air. Kicks and supers still catch you.",
         highlight="jump",
     ),
@@ -77,7 +70,7 @@ STEPS: list[Step] = [
     Step(
         id="skill",
         title="Skill",
-        text="Every fighter has one move nobody else has. Pull the stick down (U on a "
+        text="Every fighter has one move nobody else has. Swipe down (U on a "
              "keyboard) for Voltex's Blitz: a dash straight into a punch.",
         highlight="skill",
     ),
@@ -222,8 +215,7 @@ class Coach:
                 continue
             kind = e.get("kind")
             hit = (
-                (step.id == "move" and kind == "move" and e.get("dir") != 0)
-                or (step.id == "jump" and kind == "jump")
+                (step.id == "jump" and kind == "jump")
                 or (step.id == "light" and kind == "windup" and e.get("attack") == "light")
                 or (step.id == "heavy" and kind == "windup" and e.get("attack") == "heavy")
                 or (step.id == "skill" and kind == "skill")

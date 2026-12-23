@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Flame, Minus, Plus, Shield, Sparkles, Swords } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Flame, Minus, Plus, Shield, Swords } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DEFAULT_LAYOUT, type ControlId, type ControlLayout } from '@/lib/combat-client';
 import { cn } from '@/lib/utils';
@@ -48,114 +48,61 @@ function DefendFace() {
   );
 }
 
-/** The ring's four directions. `skillWait`: null = no skill, 0 = ready, else seconds left. */
-function StickFace({ skillWait, highlight }: { skillWait: number | null; highlight?: Highlight }) {
-  const on = (h: Highlight) => (highlight === h ? 'text-warning animate-px-blink' : 'opacity-70');
+const SWIPE_PX = 36;
+
+/** The whole arena, under the buttons: swipe up to jump, down for the skill. */
+function SwipeArea({ rotated, onJump, onSkill }: { rotated: boolean; onJump: () => void; onSkill: () => void }) {
+  const from = useRef(new Map<number, { x: number; y: number }>());
+  const end = (e: React.PointerEvent) => { from.current.delete(e.pointerId); };
   return (
-    <span className="pointer-events-none absolute inset-0">
-      <ChevronLeft className={cn('absolute left-1 top-1/2 h-5 w-5 -translate-y-1/2', on('move'))} />
-      <ChevronRight className={cn('absolute right-1 top-1/2 h-5 w-5 -translate-y-1/2', on('move'))} />
-      <span className={cn('absolute left-1/2 top-0.5 flex -translate-x-1/2 flex-col items-center', on('jump'))}>
-        <ChevronUp className="h-4 w-4" />
-        <span className="-mt-1 font-pixel pixel-text text-[6px]">JUMP</span>
-      </span>
-      {skillWait !== null && (
-        <span className={cn('absolute bottom-0.5 left-1/2 flex -translate-x-1/2 flex-col items-center',
-          skillWait > 0 ? 'opacity-50' : 'text-warning', on('skill'))}>
-          {skillWait > 0
-            ? <span className="font-pixel pixel-text text-[9px]">{skillWait}</span>
-            : <span className="flex items-center font-pixel pixel-text text-[6px]"><Sparkles className="h-3 w-3" />SKILL</span>}
-          <ChevronDown className="-mt-0.5 h-4 w-4" />
-        </span>
-      )}
-    </span>
+    <div data-swipe className="absolute inset-0 z-[19] touch-none" onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        from.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }}
+      onPointerMove={(e) => {
+        const s = from.current.get(e.pointerId);
+        if (!s) return;
+        const d = toStage(e.clientX - s.x, e.clientY - s.y, rotated);
+        if (Math.abs(d.y) < SWIPE_PX || Math.abs(d.y) < Math.abs(d.x)) return;
+        end(e); // one move per swipe
+        if (d.y < 0) onJump(); else onSkill();
+      }}
+      onPointerUp={end} onPointerCancel={end} />
   );
 }
 
-/** Round thumb stick: sideways walks, a push up jumps, a pull down uses the skill. */
-function Stick({ style, className, rotated, onWalk, onJump, onSkill, children }: {
-  style: React.CSSProperties; className?: string; rotated: boolean;
-  onWalk: (dir: -1 | 1, down: boolean) => void; onJump: () => void; onSkill: () => void;
-  children: React.ReactNode;
-}) {
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
-  const centre = useRef<{ x: number; y: number; r: number } | null>(null);
-  const pointer = useRef<number | null>(null);
-  const dir = useRef<-1 | 0 | 1>(0);
-  /** up/down fire once per push, then wait for the stick to come back */
-  const flicked = useRef(false);
-  const walk = useRef(onWalk);
-  walk.current = onWalk;
-
-  const setDir = (next: -1 | 0 | 1) => {
-    const was = dir.current;
-    if (next === was) return;
-    dir.current = next;
-    if (next) walk.current(next, true); // new one first, so turning never sends a stop
-    if (was) walk.current(was, false);
-  };
-  // the fight can end with the thumb still down
-  useEffect(() => () => { if (dir.current) walk.current(dir.current, false); }, []);
-
-  const move = (e: React.PointerEvent) => {
-    const c = centre.current;
-    if (!c || e.pointerId !== pointer.current) return;
-    const d = toStage(e.clientX - c.x, e.clientY - c.y, rotated);
-    const x = d.x / c.r;
-    const y = d.y / c.r;
-    const len = Math.max(1, Math.hypot(x, y));
-    setKnob({ x: x / len, y: y / len });
-
-    // a wider zone to start walking than to keep walking, so it doesn't stutter
-    const need = dir.current ? 0.2 : 0.32;
-    const steep = Math.abs(y) > Math.abs(x) * 2.2;
-    setDir(Math.abs(x) < need || steep ? 0 : x > 0 ? 1 : -1);
-
-    if (Math.abs(y) < 0.35) flicked.current = false;
-    else if (!flicked.current && y < -0.55 && -y > Math.abs(x) * 0.6) { flicked.current = true; onJump(); }
-    // stricter than a jump: a thumb drifts down while walking
-    else if (!flicked.current && y > 0.65 && y > Math.abs(x) * 1.5) { flicked.current = true; onSkill(); }
-  };
-  const end = (e: React.PointerEvent) => {
-    if (e.pointerId !== pointer.current) return;
-    pointer.current = centre.current = null;
-    flicked.current = false;
-    setKnob({ x: 0, y: 0 });
-    setDir(0);
-  };
-
+/** Reminds players of the swipes, and shows when the skill is back. Not a button. */
+function SwipeHints({ skillWait, highlight }: { skillWait: number | null; highlight: Highlight }) {
+  const chip = (on: boolean) => cn(
+    'flex items-center gap-1 rounded-full border border-border bg-background/60 px-2.5 py-1 font-pixel pixel-text text-[8px]',
+    on && 'border-warning text-warning');
   return (
-    <div role="group" aria-label="Move" style={style} className={className}
-      onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={(e) => {
-        e.preventDefault();
-        if (pointer.current !== null) return;
-        pointer.current = e.pointerId;
-        e.currentTarget.setPointerCapture?.(e.pointerId);
-        // a circle's centre is the same point however the page is rotated
-        const b = e.currentTarget.getBoundingClientRect();
-        centre.current = { x: b.left + b.width / 2, y: b.top + b.height / 2, r: b.width / 2 };
-        move(e);
-      }}
-      onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
-      {children}
-      <span className="pointer-events-none absolute left-1/2 top-1/2 h-[42%] w-[42%] rounded-full border-2 border-primary bg-primary/50 shadow-[0_0_16px_hsl(var(--primary)/0.6)]"
-        style={{ transform: `translate(calc(-50% + ${knob.x * 68}%), calc(-50% + ${knob.y * 68}%))` }} />
+    <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center gap-2 text-muted-foreground">
+      <span className={cn(chip(highlight === 'jump'), highlight === 'jump' && 'animate-px-blink')}>
+        <ChevronUp className="h-3 w-3" />JUMP
+      </span>
+      {skillWait !== null && (
+        <span className={cn(chip(skillWait === 0), highlight === 'skill' && 'animate-px-blink')}>
+          <ChevronDown className="h-3 w-3" />SKILL{skillWait > 0 && ` ${skillWait}`}
+        </span>
+      )}
     </div>
   );
 }
 
 export function FightControls({
   layout, opacity, stage, rotated, superReady, skillWait, highlight,
-  onWalk, onJump, onSkill, onAttackDown, onAttackUp, onSuper, onDefend,
+  onJump, onSkill, onAttackDown, onAttackUp, onSuper, onDefend,
 }: {
   layout: ControlLayout; opacity: number; stage: Box; rotated: boolean;
-  superReady: boolean; skillWait: number | null; highlight: Highlight;
-  onWalk: (dir: -1 | 1, down: boolean) => void; onJump: () => void; onSkill: () => void;
+  superReady: boolean; highlight: Highlight;
+  /** seconds until the skill is back; null = no skill */
+  skillWait: number | null;
+  onJump: () => void; onSkill: () => void;
   onAttackDown: () => void; onAttackUp: () => void; onSuper: () => void; onDefend: () => void;
 }) {
   const attackLit = highlight === 'atk' || highlight === 'atk-hold' || highlight === 'super';
-  const stickLit = highlight === 'move' || highlight === 'jump' || highlight === 'skill';
   const release = (e: React.PointerEvent) => { e.preventDefault(); onAttackUp(); };
   const press = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
@@ -164,11 +111,8 @@ export function FightControls({
   };
   return (
     <>
-      <Stick rotated={rotated} onWalk={onWalk} onJump={onJump} onSkill={onSkill}
-        style={{ ...place(layout.move, stage), opacity }}
-        className={cn(ROUND, 'border-primary/70 bg-card/40 text-primary', stickLit && LIT)}>
-        <StickFace skillWait={skillWait} highlight={highlight} />
-      </Stick>
+      <SwipeArea rotated={rotated} onJump={onJump} onSkill={onSkill} />
+      <SwipeHints skillWait={skillWait} highlight={highlight} />
       <button aria-label="Defend" onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => { press(e); onDefend(); }}
         style={{ ...place(layout.def, stage), opacity }}
@@ -211,7 +155,7 @@ export function Stepper({ label, value, min, max, step, unit = '', onChange }: {
   );
 }
 
-const NAMES: Record<ControlId, string> = { move: 'Move stick', atk: 'Attack', def: 'Defend' };
+const NAMES: Record<ControlId, string> = { atk: 'Attack', def: 'Defend' };
 
 /** Drag the controls anywhere, resize each one, then save. */
 export function LayoutEditor({ layout, opacity, stage, rotated, onSave, onClose }: {
@@ -238,7 +182,7 @@ export function LayoutEditor({ layout, opacity, stage, rotated, onSave, onClose 
   return (
     <div className="absolute inset-0 z-[55] touch-none bg-background">
       <div className="px-floor pointer-events-none absolute inset-x-0 bottom-0 h-[38%] opacity-30" />
-      {(['move', 'def', 'atk'] as const).map((id) => {
+      {(['def', 'atk'] as const).map((id) => {
         const spot = place(draft[id], stage);
         return (
           <div key={id} role="button" tabIndex={0} aria-label={`${NAMES[id]}: drag to move`}
@@ -258,12 +202,7 @@ export function LayoutEditor({ layout, opacity, stage, rotated, onSave, onClose 
             style={{ ...spot, opacity: see }}
             className={cn(ROUND, 'cursor-grab bg-card/40 active:cursor-grabbing',
               id === 'atk' ? 'border-accent text-accent' : 'border-primary text-primary', picked === id && LIT)}>
-            {id === 'atk' ? <AttackFace superReady={false} /> : id === 'def' ? <DefendFace /> : (
-              <>
-                <StickFace skillWait={0} />
-                <span className="pointer-events-none h-[42%] w-[42%] rounded-full border-2 border-primary bg-primary/50" />
-              </>
-            )}
+            {id === 'atk' ? <AttackFace superReady={false} /> : <DefendFace />}
           </div>
         );
       })}
@@ -288,5 +227,5 @@ export function LayoutEditor({ layout, opacity, stage, rotated, onSave, onClose 
 }
 
 const mirror = (l: ControlLayout): ControlLayout => ({
-  move: { ...l.move, x: 1 - l.move.x }, atk: { ...l.atk, x: 1 - l.atk.x }, def: { ...l.def, x: 1 - l.def.x },
+  atk: { ...l.atk, x: 1 - l.atk.x }, def: { ...l.def, x: 1 - l.def.x },
 });

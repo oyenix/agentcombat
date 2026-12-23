@@ -646,17 +646,6 @@ export function CombatView({ tutorial = false, pvp = false }: {
   const skill = () => { send({ type: 'skill' }); buzz([10, 15, 20]); };
   const jump = () => { send({ type: 'jump' }); buzz(8); };
 
-  // Directions currently held; the most recent one wins, so rolling a
-  // thumb from one arrow to the other never leaves you standing still.
-  const held = useRef<(-1 | 1)[]>([]);
-  const walk = useCallback((dir: -1 | 1, down: boolean) => {
-    const before = held.current[0] ?? 0;
-    held.current = held.current.filter((d) => d !== dir);
-    if (down) held.current.unshift(dir);
-    const after = held.current[0] ?? 0;
-    if (after !== before) send({ type: 'move', dir: after });
-  }, [send]);
-
   // Keyboard. Handlers live in a ref so the listeners bind once per fight.
   const keys = useRef<Record<string, () => void>>({});
   keys.current = {
@@ -669,33 +658,16 @@ export function CombatView({ tutorial = false, pvp = false }: {
   };
   useEffect(() => {
     if (phase !== 'fight') return;
-    const dirOf = (code: string): -1 | 1 | 0 =>
-      code === 'KeyA' || code === 'ArrowLeft' ? -1
-        : code === 'KeyD' || code === 'ArrowRight' ? 1 : 0;
     const down = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const dir = dirOf(e.code);
       const act = keys.current[e.code];
-      if (!dir && !act) return;
+      if (!act) return;
       e.preventDefault();
-      if (e.repeat) return;
-      if (dir) walk(dir, true); else act();
+      if (!e.repeat) act();
     };
-    const up = (e: KeyboardEvent) => {
-      const dir = dirOf(e.code);
-      if (dir) walk(dir, false);
-    };
-    const letGo = () => { walk(-1, false); walk(1, false); };
     window.addEventListener('keydown', down);
-    window.addEventListener('keyup', up);
-    window.addEventListener('blur', letGo);
-    return () => {
-      window.removeEventListener('keydown', down);
-      window.removeEventListener('keyup', up);
-      window.removeEventListener('blur', letGo);
-      letGo();
-    };
-  }, [phase, walk]);
+    return () => window.removeEventListener('keydown', down);
+  }, [phase]);
 
   const router = useRouter();
   const me = state?.fighters[0];
@@ -1100,7 +1072,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
 
                   <p className={cn('mx-auto mt-3 max-w-lg text-muted-foreground',
                     shortStage ? 'text-xs' : 'text-sm')}>
-                    Walk in, tap to punch, hold to kick, jump over punches. Defend right
+                    Tap to punch, hold to kick, swipe up to jump over punches. Defend right
                     before impact for a{' '}
                     <span className="text-success">PARRY</span>. Landing hits charges your{' '}
                     <span className="text-warning">SUPER</span>.
@@ -1362,7 +1334,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
         </div>
       )}
 
-      {/* controls: one thumb moves, the other fights */}
+      {/* controls: a thumb for each button; swipes jump and use the skill */}
       {phase === 'fight' && !state?.over && (
         <FightControls
           layout={settings.layout} opacity={settings.buttonOpacity} stage={stageBox} rotated={rotated}
@@ -1370,7 +1342,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
           superReady={!!me?.super_ready && highlight !== 'atk' && highlight !== 'atk-hold'} highlight={highlight}
           skillWait={me && me.skill_ready_at !== null
             ? Math.max(0, Math.ceil((me.skill_ready_at - now) / 1000)) : null}
-          onWalk={walk} onJump={jump} onSkill={skill}
+          onJump={jump} onSkill={skill}
           onAttackDown={attackDown} onAttackUp={attackUp} onSuper={unleashSuper} onDefend={defend}
         />
       )}

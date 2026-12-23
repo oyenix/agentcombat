@@ -199,16 +199,16 @@ export function GuideView() {
           <section className="space-y-4">
             <H id="combat" icon={Swords}>Live combat</H>
             <p className="text-sm text-muted-foreground">
-              Real-time, 90 seconds. One thumb moves, the other fights. The server owns every rule — your client
+              Real-time, 90 seconds. Two buttons: Attack and Defend. The server owns every rule — your client
               only sends taps, so a modified client gains nothing. Your phone turns to landscape when the countdown starts.
             </p>
 
             <Card title="Moving">
-              <div><b className="text-foreground">Stick left / right</b> — walk. Strikes miss if you are too far apart; every strike also steps you in.</div>
-              <div><b className="text-foreground">Stick up</b> — jump. A light punch passes under you. Kicks and supers still catch you, and you can&apos;t attack or block in the air. Costs 10 stamina.</div>
-              <div><b className="text-foreground">Stick down</b> — your fighter&apos;s skill, once it has recharged.</div>
+              <div><b className="text-foreground">Automatic</b> — your fighter walks into range by itself. Strikes still miss if you throw them too early after being knocked back.</div>
+              <div><b className="text-foreground">Swipe up</b> — jump. A light punch passes under you. Kicks and supers still catch you, and you can&apos;t attack or block in the air. Costs 10 stamina.</div>
+              <div><b className="text-foreground">Swipe down</b> — your fighter&apos;s skill, once it has recharged.</div>
               <div><b className="text-foreground">Your own layout</b> — Combat → Settings → Arrange buttons. Drag, resize, save.</div>
-              <div><b className="text-foreground">Keyboard</b> — A / D walk, W jump, J punch, K kick, L defend, U skill, I super.</div>
+              <div><b className="text-foreground">Keyboard</b> — W jump, J punch, K kick, L defend, U skill, I super.</div>
             </Card>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -344,7 +344,7 @@ export function GuideView() {
 
             <Card title="Every fighter has their own skill and super">
               <p className="pb-2">
-                Pull the stick down (U on a keyboard) for the skill; it recharges after each use. SUPER (I) needs a full
+                Swipe down (U on a keyboard) for the skill; it recharges after each use. SUPER (I) needs a full
                 meter. Every skill strike and every super can be blocked or parried.
               </p>
               {Object.values(AVATARS).map((a) => (

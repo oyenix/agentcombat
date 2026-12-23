@@ -82,11 +82,13 @@ TUNING = {
     "super_stamina_cost": 15.0,
     # ---- MOVEMENT ------------------------------------------------------
     # One axis, 0..arena_w. Slot 0 always stands left of slot 1. The
-    # opening gap is inside a light's reach + lunge, so a player who never
-    # touches the movement keys can still fight.
+    # opening gap is inside a light's reach + lunge. Players don't steer:
+    # close_in() walks them back into range after a knockback.
     "arena_w": 1000.0,
     "start_gap": 380.0,
     "min_gap": 230.0,
+    "close_in_from": 380.0,     # further apart than this: start walking in
+    "close_in_to": 310.0,       # near enough: a punch lands from here
     "walk_speed": 260.0,        # units/s towards the opponent
     "back_speed": 190.0,        # slower, so running away isn't a strategy
     "reach_light": 320.0,
@@ -401,6 +403,13 @@ class CombatMatch:
         """Hold a direction (world space). Applied on the next tick."""
         if not self.over and direction in (-1, 0, 1):
             self.f[who].move_dir = direction
+
+    def close_in(self, who: int) -> None:
+        """Walk a player's fighter into range. Called every server tick."""
+        if self.gap > TUNING["close_in_from"]:
+            self.input_move(who, 1 if who == 0 else -1)
+        elif self.gap <= TUNING["close_in_to"]:
+            self.input_move(who, 0)
 
     def input_jump(self, who: int) -> None:
         if self.over:
