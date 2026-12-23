@@ -105,6 +105,31 @@ async def test_purchase_credited_once():
     print("PASS purchases credited once")
 
 
+def test_both_chains_one_server():
+    from fastapi.testclient import TestClient
+    from app import main as base
+    import app_starknet.combat.rooms as sn_rooms
+    import app_starknet.config as sn_config
+    import app_starknet.database as sn_db
+    from app.combat import rooms
+
+    assert get_settings().network == "base" == os.environ["NETWORK"]
+    assert sn_config.get_settings().network == "starknet"
+    assert sn_config.get_settings().database_schema == "game_starknet"
+    assert sn_db.engine.url != engine.url
+    assert sn_rooms.manager is not rooms.manager
+
+    origin = {"Origin": "http://localhost:3000"}
+    c = TestClient(base.app)  # no lifespan: stays offline
+    assert c.get("/health").json()["network"] == "base"
+    r = c.get("/starknet/health", headers=origin)
+    assert r.json()["network"] == "starknet"
+    assert len(r.headers.get_list("access-control-allow-origin")) == 1
+    with c.websocket_connect("/starknet/ws/combat/pvp?wallet=0xa") as ws:
+        assert ws.receive_json()["kind"] == "error"
+    print("PASS both chains from one server")
+
+
 async def main():
     await init_db()
     await test_base_signature()
@@ -112,6 +137,7 @@ async def main():
     test_decode_minted()
     await test_purchase_credited_once()
     await engine.dispose()
+    await asyncio.to_thread(test_both_chains_one_server)
     print("\nAll network tests passed.")
 
 

@@ -13,9 +13,8 @@ class Settings(BaseSettings):
     # which Supabase serves to anyone with the public key. Empty = "public".
     database_schema: str = ""
 
-    # Which chain THIS instance serves: "base" or "starknet". Agent, battle
-    # and game ids restart at 1 on every chain, so each network runs its own
-    # API instance against its own DATABASE_URL.
+    # "base" also serves Starknet under /starknet, with its own tables (both.py).
+    # "starknet" serves only Starknet.
     network: Literal["base", "starknet"] = "base"
 
     # Base (84532 = Base Sepolia, 8453 = Base mainnet)

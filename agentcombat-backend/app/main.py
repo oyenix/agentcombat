@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,9 +25,22 @@ async def lifespan(app: FastAPI):
     else:
         run = run_listener
     task = asyncio.create_task(run())
-    yield
+    async with AsyncExitStack() as stack:
+        if starknet is not None:
+            try:
+                await stack.enter_async_context(starknet.router.lifespan_context(starknet))
+            except Exception:  # Base must stay up whatever happens to Starknet
+                logging.getLogger("arena.starknet").exception("Starknet did not start")
+        yield
     task.cancel()
 
+
+# A Base server also serves Starknet, under /starknet. The copy it loads is itself
+# a Starknet server, so it stops there.
+starknet = None
+if not get_settings().is_starknet:
+    from .both import load_starknet
+    starknet = load_starknet(get_settings().database_url)
 
 app = FastAPI(title="Agent Arena API", version="0.1.0", lifespan=lifespan)
 
@@ -63,3 +76,7 @@ for r in (users, agents, battles, leaderboard, metadata,
 @app.get("/health")
 async def health():
     return {"status": "ok", "network": get_settings().network}
+
+
+if starknet is not None:
+    app.mount("/starknet", starknet)

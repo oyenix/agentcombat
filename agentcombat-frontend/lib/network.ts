@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
  * contracts, API instance, token, explorer — follows this one value.
  *
  * Agent, battle and game ids restart at 1 on each chain, so each network has
- * its own API instance and database. Never fall back from one to the other.
+ * its own API and tables. Never fall back from one to the other.
  */
 export type NetworkId = 'base' | 'starknet';
 
@@ -24,7 +24,7 @@ export interface Network {
 }
 
 const KEY = 'network';
-const dev = process.env.NODE_ENV !== 'production';
+const baseApi = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
 export const BASE_MAINNET = Number(process.env.NEXT_PUBLIC_CHAIN_ID) === 8453;
 
@@ -38,7 +38,7 @@ export const NETWORKS: Record<NetworkId, Network> = {
     id: 'base',
     label: BASE_MAINNET ? 'Base' : 'Base Sepolia',
     symbol: 'ETH',
-    api: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000',
+    api: baseApi,
     explorer: baseExplorer,
     txUrl: (h) => `${baseExplorer}/tx/${with0x(h)}`,
     addressUrl: (a) => `${baseExplorer}/address/${a}`,
@@ -47,19 +47,16 @@ export const NETWORKS: Record<NetworkId, Network> = {
     id: 'starknet',
     label: 'Starknet Sepolia',
     symbol: 'STRK',
-    api: process.env.NEXT_PUBLIC_STARKNET_API_URL || (dev ? 'http://localhost:8001' : ''),
+    api: process.env.NEXT_PUBLIC_STARKNET_API_URL || `${baseApi}/starknet`,
     explorer: starknetExplorer,
     txUrl: (h) => `${starknetExplorer}/tx/${with0x(h)}`,
     addressUrl: (a) => `${starknetExplorer}/contract/${a}`,
   },
 };
 
-/** Starknet needs its own API instance; without one it can't be selected. */
-export const starknetAvailable = NETWORKS.starknet.api !== '';
-
 export function getNetwork(): Network {
   if (typeof window === 'undefined') return NETWORKS.base;
-  return localStorage.getItem(KEY) === 'starknet' && starknetAvailable
+  return localStorage.getItem(KEY) === 'starknet'
     ? NETWORKS.starknet
     : NETWORKS.base;
 }

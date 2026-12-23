@@ -187,20 +187,18 @@ The player picks **Base** or **Starknet** in the header. The wallet,
 contracts, token, explorer and API all follow that choice, and the page
 reloads on a switch so nothing carries over.
 
-Agent, battle and league ids start at 1 on each chain, so the networks
-never share data: run **one backend instance per network, each with its own
-database**.
+**One backend serves both**: Base at `/`, Starknet under `/starknet`
+(`app/both.py`). Agent, battle and league ids start at 1 on each chain, so
+the two never share data. Starknet's tables go in their own `game_starknet`
+schema of the same database, created on first start.
 
-| | Base instance | Starknet instance |
-|---|---|---|
-| `NETWORK` | `base` | `starknet` |
-| `NETWORK` | `base` or `starknet` |
-| `DATABASE_URL` | its own database | a **different** database |
-| Frontend variable | `NEXT_PUBLIC_API_URL` | `NEXT_PUBLIC_STARKNET_API_URL` |
-| Local port | 8000 | 8001 |
+Starknet results are submitted by the account in `STARKNET_SERVER_ADDRESS`
+and `STARKNET_SERVER_PRIVATE_KEY`. Without them only free practice works
+there.
 
-If `NEXT_PUBLIC_STARKNET_API_URL` is unset in production, the switcher is
-hidden and the app is Base only.
+To run Starknet as a separate service instead, start one with
+`NETWORK=starknet` and point `NEXT_PUBLIC_STARKNET_API_URL` at it. Never run
+both at once: two servers would submit results from the same account.
 
 Stat serums (`boostStats`) are not in the Starknet contracts, so the
 Starknet market doesn't sell them.
@@ -270,13 +268,14 @@ The backend ships with a production `Dockerfile` (see `agentcombat-backend/`).
 
 | Variable | Value |
 |---|---|
-| `NETWORK` | `base` or `starknet` |
+| `NETWORK` | `base` (serves both networks) |
 | `DATABASE_URL` | Supabase **transaction pooler** string (port 6543) |
-| `DATABASE_SCHEMA` | `game_base` or `game_starknet`: a private area, so both networks and the wallet can share one database |
+| `DATABASE_SCHEMA` | `game_base`: a private area for Base's tables. Starknet always uses `game_starknet` |
 | `RPC_URL` | Base RPC |
 | `CHAIN_ID` | `84532` (Sepolia) or `8453` (mainnet) |
 | `AGENT_NFT_ADDRESS` … `SHOP_ADDRESS` | from the deploy output |
 | `GAME_SERVER_PRIVATE_KEY` | the game server key (keep it funded — it pays result gas) |
+| `STARKNET_SERVER_ADDRESS`, `STARKNET_SERVER_PRIVATE_KEY` | the Starknet game server account (keep it funded with STRK) |
 | `BOT_OWNER_ADDRESS` | the wallet that minted the house bots |
 | `CORS_ORIGINS` | your frontend URL(s), comma-separated |
 
@@ -285,7 +284,7 @@ The backend ships with a production `Dockerfile` (see `agentcombat-backend/`).
    (the combat rooms need them).
 
 Local dev instead: `pip install -r requirements.txt && uvicorn
-app.main:app --reload` (add `--port 8001` for the Starknet instance; SQLite by default, chain env optional — the
+app.main:app --reload` (SQLite by default, chain env optional — the
 practice arena works with none of it).
 
 ### 3. Wallet service — one for both networks
