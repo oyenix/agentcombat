@@ -10,7 +10,7 @@ const QUICK: Record<string, number[]> = { ETH: [0.001, 0.005, 0.01, 0.05], STRK:
 const floor4 = (n: number) => Math.floor(n * 1e4) / 1e4;
 
 /** The money part of a solo fight: pick a stake, see the prize. */
-export function StakePanel({ symbol, value, onChange, max, open, compact, onKeypad }: {
+export function StakePanel({ symbol, value, onChange, max, open, compact }: {
   symbol: string;
   value: string;
   onChange: (v: string) => void;
@@ -18,8 +18,6 @@ export function StakePanel({ symbol, value, onChange, max, open, compact, onKeyp
   max: number | null;
   open: boolean;
   compact: boolean;
-  /** set when the page is rotated and the phone keyboard can't be used */
-  onKeypad?: () => void;
 }) {
   const stake = Number(value) || 0;
   const cap = floor4(max ?? 0);
@@ -52,8 +50,6 @@ export function StakePanel({ symbol, value, onChange, max, open, compact, onKeyp
             <input
               id="stake"
               value={value}
-              readOnly={!!onKeypad}
-              onFocus={(e) => { if (onKeypad) { e.target.blur(); onKeypad(); } }}
               onChange={(e) => onChange(e.target.value.replace(/[^0-9.]/g, ''))}
               placeholder="0"
               inputMode="decimal"

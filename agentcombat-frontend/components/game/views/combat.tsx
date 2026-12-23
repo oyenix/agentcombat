@@ -58,48 +58,6 @@ function localCentre(el: HTMLElement | null, root: HTMLElement | null) {
   return { x: x + el.offsetWidth / 2, y: y + el.offsetHeight / 2 };
 }
 
-/**
- * On iOS (and anywhere screen.orientation.lock is unsupported), the
- * arena is faked into landscape with a CSS rotate(90deg) transform
- * while the phone is physically portrait. The native OS number pad is
- * an overlay the browser controls — it renders upright in the real,
- * portrait orientation and has no idea the page content is rotated, so
- * it shows up sideways/disconnected from the input. CSS can't fix that;
- * only NOT summoning the native keyboard can. This in-app keypad
- * renders inside the already-rotated container, so it appears correctly
- * oriented like everything else on screen.
- */
-function StakeKeypad({ symbol, value, onChange, onClose }: { symbol: string; value: string; onChange: (v: string) => void; onClose: () => void }) {
-  const press = (k: string) => {
-    if (k === 'back') return onChange(value.slice(0, -1));
-    if (k === 'clear') return onChange('');
-    if (k === '.' && value.includes('.')) return;
-    onChange(value + k);
-  };
-  return (
-    <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="w-72 rounded-2xl border border-border bg-card p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <span className="font-display text-xs tracking-widest text-muted-foreground">STAKE ({symbol})</span>
-          <button onClick={onClose} className="text-muted-foreground"><X className="h-4 w-4" /></button>
-        </div>
-        <div className="mb-3 rounded-lg border border-border bg-input px-3 py-2 text-right font-display text-2xl tabular-nums">
-          {value || '0'}
-        </div>
-        <div className="grid grid-cols-3 gap-2">
-          {['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'].map((k) => (
-            <button key={k} onClick={() => press(k)}
-              className="rounded-lg border border-border bg-secondary/50 py-3 font-display text-lg active:bg-secondary">
-              {k === 'back' ? '⌫' : k}
-            </button>
-          ))}
-        </div>
-        <Button className="mt-3 w-full font-display" onClick={onClose}>DONE</Button>
-      </div>
-    </div>
-  );
-}
-
 const WIN_REASON_TEXT: Record<string, [string, string]> = {
   ko:       ['KNOCKOUT', 'One fighter hit 0 HP — a KO ends the fight instantly, whatever the score.'],
   score:    ['ON POINTS', 'Time ran out — higher score (damage + defends + parries) takes it.'],
@@ -223,7 +181,6 @@ export function CombatView({ tutorial = false, pvp = false }: {
   const [owned, setOwned] = useState<string[] | null>(null);
   const [ownedFailed, setOwnedFailed] = useState(false);
   const [stake, setStake] = useState('');           // in tokens; '' = free play
-  const [showKeypad, setShowKeypad] = useState(false);
   const [escrowBotId, setEscrowBotId] = useState<number>(0);
   const [staking, setStaking] = useState(false);
   const [stuckGames, setStuckGames] = useState<{ game_id: number; stake_wei: string }[]>([]);
@@ -245,7 +202,10 @@ export function CombatView({ tutorial = false, pvp = false }: {
   const [stageBox, setStageBox] = useState({ w: 0, h: 0 });
   const shortStage = stageBox.h > 0 && stageBox.h < 520;
 
-  const { rotated, containerStyle, activate } = useLandscapeGameMode();
+  const { rotated, containerStyle, activate } = useLandscapeGameMode(
+    editing || !['setup', 'result'].includes(phase),
+    editing || phase === 'countdown' || phase === 'fight',
+  );
   const wsRef = useRef<WebSocket | null>(null);
   const holdStart = useRef<number>(0);
   const floatId = useRef(0);
@@ -1136,8 +1096,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
                 <>
                   <StakePanel symbol={symbol} value={stake} onChange={setStake}
                     max={payout ? Number(formatEther(BigInt(payout.max_stake_wei))) : null}
-                    open={!!payout?.ok} compact={shortStage}
-                    onKeypad={rotated ? () => setShowKeypad(true) : undefined} />
+                    open={!!payout?.ok} compact={shortStage} />
 
                   <p className={cn('mx-auto mt-3 max-w-lg text-muted-foreground',
                     shortStage ? 'text-xs' : 'text-sm')}>
@@ -1436,10 +1395,6 @@ export function CombatView({ tutorial = false, pvp = false }: {
         />
       )}
 
-      {showKeypad && (
-        <StakeKeypad symbol={symbol} value={stake} onChange={setStake} onClose={() => setShowKeypad(false)} />
-      )}
-
       {/* Settings gear — hidden during the fight itself. It sat over the
           arena at all times, which both cluttered the screen and put a
           tappable control right where a thumb reaches during combat.
@@ -1456,7 +1411,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
             <h3 className="font-display text-lg font-bold text-steel">SETTINGS</h3>
             <button aria-label="Close settings" onClick={() => setShowSettings(false)}><X className="h-5 w-5" /></button>
           </div>
-          <Button className="w-full font-display" onClick={() => { setShowSettings(false); setEditing(true); }}>
+          <Button className="w-full font-display" onClick={() => { setShowSettings(false); activate(); setEditing(true); }}>
             <Move className="mr-2 h-4 w-4" /> ARRANGE BUTTONS
           </Button>
           {[

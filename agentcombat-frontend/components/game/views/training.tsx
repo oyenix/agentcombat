@@ -111,7 +111,7 @@ export function TrainingView() {
             </Button>
           </Link>
           <p className="mt-2 text-[11px] text-muted-foreground">
-            Opens the arena in landscape — turn your phone sideways.
+            Your screen turns to landscape when the countdown starts.
           </p>
         </div>
       </div>

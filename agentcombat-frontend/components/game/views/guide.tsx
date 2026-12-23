@@ -200,7 +200,7 @@ export function GuideView() {
             <H id="combat" icon={Swords}>Live combat</H>
             <p className="text-sm text-muted-foreground">
               Real-time, 90 seconds. One thumb moves, the other fights. The server owns every rule — your client
-              only sends taps, so a modified client gains nothing. Play it in landscape.
+              only sends taps, so a modified client gains nothing. Your phone turns to landscape when the countdown starts.
             </p>
 
             <Card title="Moving">

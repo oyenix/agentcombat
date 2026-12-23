@@ -21,7 +21,8 @@ of the network you're playing on: ETH on Base, STRK on Starknet.
 
 ### The fight
 
-Rotate your phone (the game auto-rotates and goes fullscreen). One thumb
+On a phone the lobby is upright; the screen turns to landscape when the
+countdown starts. One thumb
 moves, the other fights:
 
 - **Stick left / right** — walk. Strikes miss when you are too far apart, and hits knock

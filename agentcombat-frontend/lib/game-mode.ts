@@ -1,46 +1,28 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 /**
- * Immersive game mode — used by the COMBAT SCREEN ONLY.
- *
- * Every other page in the app is a normal portrait document: it scrolls,
- * it follows the device orientation, and it must never be touched by any
- * of this. Only the live fight is landscape, because that is the only
- * screen whose layout genuinely needs the width (two fighters + HUD +
- * thumb buttons on the outer edges).
+ * Immersive game mode — used by the COMBAT SCREEN ONLY, and only from the
+ * countdown to the end of the fight (and while arranging the buttons). The
+ * lobby, the queue and the result stay upright like every other page.
  *
  * How landscape is achieved, in order of preference:
- * 1. requestFullscreen (hides browser chrome, and is a precondition for
- *    orientation.lock on Android)
- * 2. screen.orientation.lock('landscape')
+ * 1. requestFullscreen, on the tap that starts the fight (hides browser
+ *    chrome, and is a precondition for orientation.lock on Android)
+ * 2. screen.orientation.lock('landscape'), when the countdown starts
  * 3. iOS / unsupported: CSS-rotate the game 90° while the device is held
  *    portrait, so the fight is ALWAYS landscape however the phone is
  *    held. Buttons keep working — the browser hit-tests through
  *    transforms.
  */
 
-export async function enterGameMode(el?: HTMLElement): Promise<boolean> {
-  let locked = false;
-  try {
-    const target = el ?? document.documentElement;
-    if (!document.fullscreenElement && target.requestFullscreen) {
-      await target.requestFullscreen({ navigationUI: 'hide' } as any);
-    }
-  } catch {
-    /* fullscreen denied — fine */
-  }
-  try {
-    const o: any = screen.orientation;
-    if (o?.lock) {
-      await o.lock('landscape');
-      locked = true;
-    }
-  } catch {
-    /* lock unsupported (iOS) — CSS fallback takes over */
-  }
-  return locked;
+/** Must run inside a tap: browsers refuse fullscreen otherwise. */
+function enterFullscreen(): void {
+  if (!window.matchMedia('(pointer: coarse)').matches) return;
+  if (document.fullscreenElement) return;
+  document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
+    .catch(() => { /* denied: the CSS fallback still turns the fight */ });
 }
 
 export async function exitGameMode(): Promise<void> {
@@ -63,41 +45,43 @@ export function releaseGameMode(): void {
 }
 
 /**
- * Hook: manages landscape game mode for the combat screen. Returns:
- * - rotated: apply the CSS-rotation fallback (device portrait, no lock)
- * - containerStyle: style for the game root
- * - activate(): call from a user gesture (button press) to try
- *   fullscreen+lock — browsers require a gesture for both.
+ * Hook for the combat screen.
+ * - `playing`: from the tap that starts a fight until it's over; leaving it
+ *   gives fullscreen back
+ * - `landscape`: turn the screen now
+ * Returns `rotated` (the CSS fallback is on), the game root's
+ * `containerStyle`, and `activate()` to call from the tap.
  */
-export function useLandscapeGameMode() {
+export function useLandscapeGameMode(playing: boolean, landscape: boolean) {
   const [rotated, setRotated] = useState(false);
-  const lockedRef = useRef(false);
-
-  const evaluate = useCallback(() => {
-    if (typeof window === 'undefined') return;
-    const portrait = window.matchMedia('(orientation: portrait)').matches;
-    const coarse = window.matchMedia('(pointer: coarse)').matches; // touch device
-    setRotated(portrait && coarse && !lockedRef.current);
-  }, []);
-
-  const activate = useCallback(async () => {
-    lockedRef.current = await enterGameMode();
-    evaluate();
-  }, [evaluate]);
 
   useEffect(() => {
-    evaluate();
-    const mq = window.matchMedia('(orientation: portrait)');
-    const onChange = () => evaluate();
-    mq.addEventListener?.('change', onChange);
-    window.addEventListener('resize', onChange);
+    if (!landscape) return;
+    let live = true;
+    const coarse = window.matchMedia('(pointer: coarse)'); // touch device
+    const portrait = window.matchMedia('(orientation: portrait)');
+    // still upright after asking for a real turn? then fake it
+    const evaluate = () => { if (live) setRotated(portrait.matches && coarse.matches); };
+    (async () => {
+      try { if (coarse.matches) await (screen.orientation as any)?.lock?.('landscape'); } catch { /* unsupported (iOS) */ }
+      if (!live) return;
+      evaluate();
+      portrait.addEventListener?.('change', evaluate);
+      window.addEventListener('resize', evaluate);
+    })();
     return () => {
-      mq.removeEventListener?.('change', onChange);
-      window.removeEventListener('resize', onChange);
-      lockedRef.current = false;
-      exitGameMode();
+      live = false;
+      portrait.removeEventListener?.('change', evaluate);
+      window.removeEventListener('resize', evaluate);
+      setRotated(false);
+      try { (screen.orientation as any)?.unlock?.(); } catch { /* unsupported */ }
     };
-  }, [evaluate]);
+  }, [landscape]);
+
+  useEffect(() => {
+    if (!playing) return;
+    return () => { void exitGameMode(); };
+  }, [playing]);
 
   const containerStyle: React.CSSProperties = rotated
     ? {
@@ -111,5 +95,5 @@ export function useLandscapeGameMode() {
       }
     : { position: 'fixed', inset: 0 };
 
-  return { rotated, containerStyle, activate };
+  return { rotated, containerStyle, activate: enterFullscreen };
 }
