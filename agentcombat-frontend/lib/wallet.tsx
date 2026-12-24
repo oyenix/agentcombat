@@ -19,8 +19,8 @@ import {
 } from './starknet';
 import {
   clearSession, getSigningAccount, isUnlocked, loadSession, lock as lockKey,
-  openAuthPopup, requestUnlock, saveSession, SessionEndedError, socialLogin, unlockWithPin,
-  walletApi, WalletLockedError,
+  openAuthPopup, saveSession, SessionEndedError, socialLogin, unlockWithPin,
+  waitForUnlock, walletApi,
   type SocialProvider, type WalletSession,
 } from './embedded-wallet';
 
@@ -213,12 +213,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         if (!address) throw new Error('Wallet not connected');
         return signStarknetMessage(address, message);
       }
+      if (!getSigningAccount() && loadSession()) await waitForUnlock();
       const local = getSigningAccount();
       if (local) return local.signMessage({ message });
-      if (loadSession()) {
-        requestUnlock();
-        throw new WalletLockedError();
-      }
       const client = getWalletClient();
       if (!client || !address) throw new Error('Wallet not connected');
       return client.signMessage({ account: address as Address, message });

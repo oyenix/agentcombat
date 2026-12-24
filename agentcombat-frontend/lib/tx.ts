@@ -3,7 +3,7 @@
 import type { Abi, Address } from 'viem';
 import { decodeEventLog } from 'viem';
 import { getWalletClient, getPublicClient, ensureChain, chain } from './chain';
-import { getSigningAccount, loadSession, requestUnlock, WalletLockedError } from './embedded-wallet';
+import { getSigningAccount, loadSession, waitForUnlock } from './embedded-wallet';
 
 /** The client and account to sign with, on Base, matching what's on screen. */
 async function signerFor(address: Address) {
@@ -11,11 +11,8 @@ async function signerFor(address: Address) {
   // Catch it here and ask for the PIN, instead of falling through to the
   // injected-provider path and failing with a misleading
   // "Wallet not connected" at a player who is very much connected.
+  if (!getSigningAccount() && loadSession()) await waitForUnlock();
   const local = getSigningAccount();
-  if (!local && loadSession()) {
-    requestUnlock();
-    throw new WalletLockedError();
-  }
 
   const client = getWalletClient();
   if (!client) throw new Error('Wallet not connected');
@@ -25,8 +22,7 @@ async function signerFor(address: Address) {
   // not just an address — passing the address alone would make it try to
   // delegate signing to a provider that isn't there.
   if (local && local.address.toLowerCase() !== address.toLowerCase()) {
-    requestUnlock();
-    throw new WalletLockedError();
+    throw new Error('Your unlocked wallet is a different account. Refresh the page and try again.');
   }
   return { client, account: (local ?? address) as any };
 }

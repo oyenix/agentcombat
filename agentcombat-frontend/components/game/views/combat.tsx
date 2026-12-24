@@ -13,7 +13,7 @@ import { FightControls, LayoutEditor, Stepper } from '@/components/game/fight-co
 import { LearnedBar, TeachToggle, styleLines } from '@/components/game/agent-mind';
 import { StakePanel } from '@/components/game/stake-panel';
 import { NetworkSwitcher } from '@/components/game/network-switcher';
-import { fmtAmount } from '@/lib/price';
+import { fmtAmount, useUsd } from '@/lib/price';
 import { formatEther, parseEther } from 'viem';
 import { toast } from 'sonner';
 import { PERSONALITY_NAMES, type Agent, type MindInfo, type Rival } from '@/lib/types';
@@ -154,6 +154,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
 } = {}) {
   const { address, connected } = useWallet();
   const { symbol } = useNetwork();
+  const usd = useUsd();
   const [settings, setSettings] = useState<CombatSettings>(loadSettings);
   const [showSettings, setShowSettings] = useState(false);
   /** the screen where players arrange their fight buttons */
@@ -1450,6 +1451,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
             // A win is only "paid" once the chain says so. Claiming
             // otherwise is what made this feel broken: VICTORY on screen,
             // nothing in the wallet, and no hint anything went wrong.
+            const worth = usd(Number(formatEther(BigInt(st.won ? st.payout_wei : st.stake_wei))));
             const paid = st.won && (st.settled || settleState === 'paid');
             const stuck = st.won && !st.settled && settleState !== 'paid';
             return (
@@ -1467,6 +1469,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
                   )}
                   {!st.won && `Stake lost (${staked} ${symbol})`}
                 </div>
+                {worth && <p className="mt-0.5 text-center text-xs tabular-nums text-foreground">{worth}</p>}
                 {stuck && (
                   <p className="mt-1.5 font-body text-xs font-normal text-muted-foreground">
                     You won — the payout transaction hasn&apos;t landed yet and is being

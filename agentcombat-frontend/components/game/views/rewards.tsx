@@ -7,7 +7,7 @@ import { api } from '@/lib/api';
 import { requestSignIn, useWallet } from '@/lib/wallet';
 import { onchain } from '@/lib/actions';
 import { useNetwork } from '@/lib/network';
-import { fmtAmount } from '@/lib/price';
+import { fmtAmount, useUsd } from '@/lib/price';
 import type { SoloGame } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -25,6 +25,7 @@ const tokens = (wei: string) => fmtAmount(Number(formatEther(BigInt(wei || '0'))
 export function RewardsView() {
   const { address, connected } = useWallet();
   const { symbol } = useNetwork();
+  const usd = useUsd();
   const [games, setGames] = useState<SoloGame[]>([]);
   const [chainStatus, setChainStatus] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
@@ -102,6 +103,9 @@ export function RewardsView() {
   const owed = settled.reduce(
     (s, g) => s + (g.player_won ? Number(formatEther(BigInt(g.stake_wei))) * 1.8 : 0), 0);
 
+  // what it's worth now, not on the day it was won
+  const worth = usd(owed);
+
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -165,7 +169,7 @@ export function RewardsView() {
           icon={Trophy}
           tone="success"
           empty=""
-          hint={owed > 0 ? `${fmtAmount(owed)} ${symbol} paid out to this wallet.` : undefined}
+          hint={owed > 0 ? `${fmtAmount(owed)} ${symbol} paid out to this wallet${worth && ` (${worth} today)`}.` : undefined}
           rows={settled}
         >
           {(g) => (
@@ -221,6 +225,7 @@ function Section({
   children: (g: SoloGame) => React.ReactNode;
 }) {
   const { symbol } = useNetwork();
+  const usd = useUsd();
   if (rows.length === 0 && !empty) return null;
   const toneCls = {
     warning: 'border-warning/50 text-warning',
@@ -248,7 +253,7 @@ function Section({
               <div className="min-w-0">
                 <div className="font-display text-sm">Game #{g.game_id}</div>
                 <div className="text-xs text-muted-foreground">
-                  {tokens(g.stake_wei)} {symbol} staked
+                  {tokens(g.stake_wei)} {symbol} staked {usd(Number(formatEther(BigInt(g.stake_wei))))}
                   {g.agent_id ? ` · agent #${g.agent_id}` : ''}
                 </div>
               </div>

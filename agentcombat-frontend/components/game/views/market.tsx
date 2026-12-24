@@ -5,7 +5,7 @@ import { requestSignIn, useWallet } from '@/lib/wallet';
 import { api, apiUrl } from '@/lib/api';
 import { onchain } from '@/lib/actions';
 import { useNetwork } from '@/lib/network';
-import { fmtAmount, usdToWei } from '@/lib/price';
+import { fmtAmount, usdToWei, useTokenUsd, useUsd } from '@/lib/price';
 import { AVATARS } from '@/lib/avatars';
 import type { Agent } from '@/lib/types';
 import { Button } from '@/components/ui/button';
@@ -72,14 +72,30 @@ export function MarketView() {
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
   const [targetAgent, setTargetAgent] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
-  const [tokenUsd, setTokenUsd] = useState<number | null>(null);
+  // 1,000 points = $1 of the network's token
+  const tokenUsd = useTokenUsd();
+  const usd = useUsd();
+  /** What the Shop contract charges for each item. 0 = no token price set. */
+  const [shopPrices, setShopPrices] = useState<Record<string, bigint>>({});
 
-
-  /** What this item costs at the live rate (backend wei is the fallback). */
+  /** The Shop's own price. Until it's been read, the live rate stands in. */
   const itemWei = useCallback((item: Item): bigint => {
+    if (shopPrices[item.id] !== undefined) return shopPrices[item.id];
     if (tokenUsd !== null) return usdToWei(item.point_price / 1000, tokenUsd);
     return BigInt(item.token_price_wei ?? '0');
-  }, [tokenUsd]);
+  }, [shopPrices, tokenUsd]);
+
+  useEffect(() => {
+    let live = true;
+    catalog.forEach((item) => {
+      onchain().shopPrice(item.id)
+        .then((price) => { if (live) setShopPrices((cur) => ({ ...cur, [item.id]: price })); })
+        .catch(() => {});     // buying reads it again and says what's wrong
+    });
+    return () => { live = false; };
+    // the catalog is refetched often; its items don't change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalog.length]);
 
   const refresh = useCallback(async () => {
     // `cache: 'no-store'` is load-bearing, not decoration. Without it the
@@ -89,8 +105,6 @@ export function MarketView() {
     // exactly what made a manual page reload look mandatory.
     const cat = await fetch(`${apiUrl()}/market/catalog`, { cache: 'no-store' }).then((r) => r.json());
     setCatalog(Array.isArray(cat) ? cat : cat.items);
-    // 1,000 points = $1 of the network's token, at the backend's live rate.
-    if (!Array.isArray(cat) && cat.token_usd_price > 0) setTokenUsd(cat.token_usd_price);
     if (!address) return [] as InvRow[];
     const i = await fetch(`${apiUrl()}/market/inventory/${address}`, { cache: 'no-store' })
       .then((r) => r.json());
@@ -168,6 +182,7 @@ export function MarketView() {
     try {
       // The Shop contract's own price is what gets charged.
       const price = await onchain().shopPrice(item.id);
+      setShopPrices((cur) => ({ ...cur, [item.id]: price }));
       if (price === BigInt(0)) {
         throw new Error(`Not on sale for ${symbol} yet — redeem with points instead`);
       }
@@ -264,7 +279,7 @@ export function MarketView() {
           <h1 className="font-display text-2xl font-bold tracking-wide text-steel sm:text-3xl">MARKET</h1>
           <div className="split-line mt-2 w-32" />
           <p className="mt-2 text-sm text-muted-foreground">
-            Pay with points or {symbol} — 1,000 pts = $1 of {symbol}, same value either way.{' '}
+            Pay with points or {symbol} — 1,000 pts = $1 of {symbol}, about the same value either way.{' '}
             {catalog.some((i) => i.kind === 'boost') && 'Boosts write stats on-chain. '}
             Skins and powers equip per agent.
           </p>
@@ -364,9 +379,13 @@ export function MarketView() {
                   <p className="mt-0.5 text-xs text-muted-foreground">{item.desc}</p>
                   <p className="mt-1 text-xs font-semibold">
                     <span className="text-warning">{item.point_price.toLocaleString()} pts</span>
-                    <span className="mx-1 text-muted-foreground">·</span>
-                    <span className="text-primary">{fmtTokens(itemWei(item))} {symbol}</span>
-                    <span className="ml-1 text-muted-foreground">(${item.usd_price?.toFixed(2)})</span>
+                    {itemWei(item) > BigInt(0) && (
+                      <>
+                        <span className="mx-1 text-muted-foreground">·</span>
+                        <span className="text-primary">{fmtTokens(itemWei(item))} {symbol}</span>
+                        <span className="ml-1 text-muted-foreground">{usd(Number(formatEther(itemWei(item))))}</span>
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -426,10 +445,10 @@ export function MarketView() {
                     <Button size="sm" disabled={!!busy || points < item.point_price} onClick={() => redeem(item)} className="min-w-0 flex-1">
                       {busy === `redeem-${item.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Redeem'}
                     </Button>
-                    <Button size="sm" variant="outline" disabled={!!busy} onClick={() => buyWithTokens(item)} className="min-w-0 flex-1">
+                    <Button size="sm" variant="outline" disabled={!!busy || shopPrices[item.id] === BigInt(0)} onClick={() => buyWithTokens(item)} className="min-w-0 flex-1">
                       {busy === `buy-${item.id}`
                         ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        : <span className="truncate">{fmtTokens(itemWei(item))} {symbol}</span>}
+                        : <span className="truncate">{shopPrices[item.id] === BigInt(0) ? 'Points only' : `${fmtTokens(itemWei(item))} ${symbol}`}</span>}
                     </Button>
                   </>
                 )}

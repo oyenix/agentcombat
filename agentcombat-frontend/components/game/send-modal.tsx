@@ -5,6 +5,7 @@ import { parseEther } from 'viem';
 import { useWallet } from '@/lib/wallet';
 import { onchain } from '@/lib/actions';
 import { useNetwork } from '@/lib/network';
+import { useUsd } from '@/lib/price';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { Loader2, Lock, Send, Unlock, X } from 'lucide-react';
@@ -12,6 +13,7 @@ import { Loader2, Lock, Send, Unlock, X } from 'lucide-react';
 export function SendModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { address, mode, unlocked, hasPin, unlock, setPin } = useWallet();
   const network = useNetwork();
+  const usd = useUsd();
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   const [pin, setPinValue] = useState('');
@@ -124,6 +126,10 @@ export function SendModal({ open, onClose }: { open: boolean; onClose: () => voi
           inputMode="decimal"
           className="h-11 w-full rounded-lg border border-border bg-input px-3 font-display text-sm outline-none focus:border-primary"
         />
+
+        {amtValid && usd(parseFloat(amount)) && (
+          <p className="mt-1 text-xs tabular-nums text-muted-foreground">{usd(parseFloat(amount))}</p>
+        )}
 
         {/* ── inline PIN section ── */}
         {needsPin && (

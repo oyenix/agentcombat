@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { useWallet, shortAddr } from '@/lib/wallet';
 import { onchain } from '@/lib/actions';
 import { useNetwork } from '@/lib/network';
-import { fmtAmount } from '@/lib/price';
+import { fmtAmount, useUsd } from '@/lib/price';
 import { chain } from '@/lib/chain';
 import { loadSession, walletApi } from '@/lib/embedded-wallet';
 import { PinGate, SignInSheet } from '@/components/game/wallet-gate';
@@ -57,6 +57,7 @@ export function WalletView() {
 
   const network = useNetwork();
   const starknet = network.id === 'starknet';
+  const usd = useUsd();
   const [balance, setBalance] = useState<bigint | null>(null);
   const [addresses, setAddresses] = useState<{ evm: string; starknet: string | null; solana: string | null; stellar: string | null } | null>(null);
   const [showSignIn, setShowSignIn] = useState(false);
@@ -153,6 +154,12 @@ export function WalletView() {
         <div className="mt-1 font-display text-4xl font-black text-steel">
           {bal === null ? '—' : bal >= 0.001 ? bal.toFixed(4) : fmtAmount(bal)} <span className="text-lg text-primary">{network.symbol}</span>
         </div>
+        {bal !== null && usd(bal) && (
+          <p className="mt-1 text-sm tabular-nums text-muted-foreground">
+            {usd(bal)} at the live {network.symbol} price
+            {/sepolia/i.test(network.label) && '. These are test tokens, with no real value.'}
+          </p>
+        )}
         <div className="mt-3">
           <CopyField label={`YOUR ADDRESS (${network.label.toUpperCase()})`} value={address} />
         </div>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useWallet } from '@/lib/wallet';
+import { cancelUnlock } from '@/lib/embedded-wallet';
 import { useNetwork } from '@/lib/network';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -96,7 +97,8 @@ export function SignInSheet({ open, onClose }: { open: boolean; onClose: () => v
  * The wallet service can hand back a key but cannot sign for us, so the key
  * has to be unlocked into memory before the player can transact. One PIN
  * entry covers the whole session — asking per transaction would mean
- * re-typing it before every mint, stake and purchase.
+ * re-typing it before every mint, stake and purchase. An action that opened
+ * this sheet carries on when the PIN is right (see waitForUnlock).
  */
 export function PinGate({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { hasPin, unlock, setPin } = useWallet();
@@ -109,6 +111,7 @@ export function PinGate({ open, onClose }: { open: boolean; onClose: () => void 
 
   if (!open) return null;
 
+  const dismiss = () => { cancelUnlock(); onClose(); };
   const submit = async () => {
     if (pin.length !== 6) return toast.error('PIN must be exactly 6 digits');
     if (creating && pin !== confirm) return toast.error('The two PINs do not match');
@@ -130,7 +133,7 @@ export function PinGate({ open, onClose }: { open: boolean; onClose: () => void 
 
   return (
     <div className="fixed inset-0 z-[200] flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center"
-      onClick={onClose}>
+      onClick={busy ? undefined : dismiss}>
       <div onClick={(e) => e.stopPropagation()}
         className="w-full max-w-sm rounded-t-2xl border border-border bg-card p-5 sm:rounded-2xl">
         <div className="mb-1 flex items-center justify-between">
@@ -138,7 +141,7 @@ export function PinGate({ open, onClose }: { open: boolean; onClose: () => void 
             {creating ? <ShieldCheck className="h-4 w-4 text-primary" /> : <Lock className="h-4 w-4 text-primary" />}
             {creating ? 'CREATE A PIN' : 'ENTER YOUR PIN'}
           </h2>
-          <button onClick={onClose} className="text-muted-foreground"><X className="h-4 w-4" /></button>
+          <button onClick={busy ? undefined : dismiss} className="text-muted-foreground"><X className="h-4 w-4" /></button>
         </div>
         <p className="mb-4 text-xs text-muted-foreground">
           {creating

@@ -63,23 +63,38 @@ export interface WalletMe {
 /** The wallet service rejected the session: expired, or the wallet is locked. */
 export class SessionEndedError extends Error {}
 
+/** Actions paused until the player enters their PIN. */
+let waiting: { resolve: () => void; reject: (e: Error) => void }[] = [];
+
 /**
- * Ask the app shell to open the PIN sheet.
+ * Open the PIN sheet and wait for it. Resolves once the wallet is unlocked, so
+ * whatever the player tapped carries on by itself; rejects if they close the
+ * sheet, lock or sign out.
  *
- * A window event rather than a callback registry: transactions are sent
- * from a dozen places that have no idea the wallet might be embedded, and
- * threading an "onLocked" handler through all of them would be noise.
+ * The app shell hears a window event rather than a callback registry:
+ * transactions are sent from a dozen places that have no idea the wallet might
+ * be embedded, and threading an "onLocked" handler through all of them would
+ * be noise.
  */
-export function requestUnlock(): void {
-  if (typeof window !== 'undefined') {
+export function waitForUnlock(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    waiting.push({ resolve, reject });
     window.dispatchEvent(new CustomEvent('agent-arena:wallet-locked'));
-  }
+  });
 }
 
-/** Thrown when a transaction is attempted while the wallet is locked. */
+/** The player gave up on the PIN: drop what was waiting for it, so an unlock
+ *  later on can't send something they've walked away from. */
+export function cancelUnlock(): void {
+  const dropped = waiting;
+  waiting = [];
+  dropped.forEach((w) => w.reject(new WalletLockedError()));
+}
+
+/** Thrown when the wallet stays locked, so the action can't be signed. */
 export class WalletLockedError extends Error {
   constructor() {
-    super('Wallet is locked — enter your PIN to authorise this transaction.');
+    super('Cancelled — your wallet is still locked');
     this.name = 'WalletLockedError';
   }
 }
@@ -129,6 +144,7 @@ export function isUnlocked(): boolean {
 export function lock(): void {
   _account = null;
   _starknetKey = null;
+  cancelUnlock();
 }
 
 // ------------------------------------------------------------------ HTTP
@@ -436,6 +452,9 @@ export async function unlockWithPin(
   const key = (private_key.startsWith('0x') ? private_key : `0x${private_key}`) as `0x${string}`;
   if (starknet) _starknetKey = key;
   else _account = privateKeyToAccount(key);
+  const ready = waiting;
+  waiting = [];
+  ready.forEach((w) => w.resolve());
 }
 
 /** Open a popup synchronously (before any await) so mobile doesn't block it. */

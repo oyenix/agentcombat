@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { useEffect, useState } from 'react';
 import { useWallet, shortAddr } from '@/lib/wallet';
 import { api } from '@/lib/api';
+import { cancelUnlock } from '@/lib/embedded-wallet';
 import { releaseGameMode } from '@/lib/game-mode';
 import { MobileNavCarousel } from '@/components/game/mobile-nav-carousel';
 import { Button } from '@/components/ui/button';
@@ -102,6 +103,8 @@ export function NavShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener('agent-arena:sign-in', onSignIn);
     };
   }, []);
+  // Leaving the page drops the action that was waiting for the PIN.
+  useEffect(() => { cancelUnlock(); setShowPin(false); }, [pathname]);
   const openMenu = () => setShowMenu(true);
 
   // Game screens are fully immersive: they manage their own chrome and

@@ -1,7 +1,7 @@
 'use client';
 
 import { Coins, Lock, Trophy } from 'lucide-react';
-import { fmtAmount } from '@/lib/price';
+import { fmtAmount, useUsd } from '@/lib/price';
 import { cn } from '@/lib/utils';
 
 const QUICK: Record<string, number[]> = { ETH: [0.001, 0.005, 0.01, 0.05], STRK: [1, 5, 10, 50] };
@@ -20,6 +20,7 @@ export function StakePanel({ symbol, value, onChange, max, open, compact }: {
   compact: boolean;
 }) {
   const stake = Number(value) || 0;
+  const usd = useUsd();
   const cap = floor4(max ?? 0);
   const amounts = (QUICK[symbol] ?? QUICK.ETH).filter((n) => n < cap);
   const chip = (on: boolean) => cn(
@@ -43,6 +44,11 @@ export function StakePanel({ symbol, value, onChange, max, open, compact }: {
               ? <>WIN <span className="text-warning">{fmtAmount(stake * 1.8)} {symbol}</span></>
               : <>WIN <span className="text-warning">1.8×</span> YOUR STAKE</>}
           </p>
+          {open && stake > 0 && usd(stake) && (
+            <p className="mt-1.5 text-xs tabular-nums text-foreground">
+              Stake {usd(stake)} · win {usd(stake * 1.8)}
+            </p>
+          )}
         </div>
         {open && (
           <label className="flex items-center gap-2 rounded-xl border-2 border-warning/60 bg-background/80 px-3 py-1.5 focus-within:border-warning">
