@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from datetime import datetime, timezone
 
 from eth_account import Account
@@ -41,6 +42,15 @@ from .signer import moves_hash
 log = logging.getLogger("arena.listener")
 
 K_FACTOR = 32
+
+# Live fights run on this same event loop, 20 steps a second. web3 calls block,
+# so every one made while the game is up goes through a thread: a slow RPC used
+# to freeze every fight for a second or more, every couple of seconds.
+_off_loop = asyncio.to_thread
+
+# Results are sent from several threads with one account. Held from reading the
+# nonce until the transaction is broadcast, so no two pick the same one.
+_send_lock = threading.Lock()
 
 
 def _fighter_from_chain(nft, token_id: int) -> FighterState:
@@ -96,20 +106,21 @@ def _send_tx(w3: Web3, fn, *, wait: bool = True, timeout: int = 90) -> str:
             f"submitted and no staked win can ever pay out. Fund this address."
         )
 
-    tx = fn.build_transaction(
-        {
-            "from": acct.address,
-            # "pending", not the default "latest": two fights finishing in
-            # the same block would otherwise build on the same nonce and
-            # the second tx is rejected as a duplicate/underpriced replacement.
-            "nonce": w3.eth.get_transaction_count(acct.address, "pending"),
-            # read from the node, not env — a CHAIN_ID typo must not brick
-            # every submitResult with an invalid-chain-id revert
-            "chainId": w3.eth.chain_id,
-        }
-    )
-    signed = acct.sign_transaction(tx)
-    tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
+    with _send_lock:
+        tx = fn.build_transaction(
+            {
+                "from": acct.address,
+                # "pending", not the default "latest": two fights finishing in
+                # the same block would otherwise build on the same nonce and
+                # the second tx is rejected as a duplicate/underpriced replacement.
+                "nonce": w3.eth.get_transaction_count(acct.address, "pending"),
+                # read from the node, not env — a CHAIN_ID typo must not brick
+                # every submitResult with an invalid-chain-id revert
+                "chainId": w3.eth.chain_id,
+            }
+        )
+        signed = acct.sign_transaction(tx)
+        tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
     hex_hash = tx_hash.hex()
     if not hex_hash.startswith("0x"):
         hex_hash = "0x" + hex_hash
@@ -212,8 +223,8 @@ async def resolve_battle(
 
     log.info("Resolving battle %s: %s vs %s", battle_id, agent_a_id, agent_b_id)
 
-    fighter_a = _fighter_from_chain(nft, agent_a_id)
-    fighter_b = _fighter_from_chain(nft, agent_b_id)
+    fighter_a = await _off_loop(_fighter_from_chain, nft, agent_a_id)
+    fighter_b = await _off_loop(_fighter_from_chain, nft, agent_b_id)
     fighter_a.memory_vs_opponent = mem_a
     fighter_b.memory_vs_opponent = mem_b
 
@@ -222,8 +233,8 @@ async def resolve_battle(
     winner = battle_log["winner"]
     loser = agent_b_id if winner == agent_a_id else agent_a_id
 
-    tx_hash = _send_tx(
-        w3, arena.functions.submitResult(battle_id, winner, m_hash)
+    tx_hash = await _off_loop(
+        _send_tx, w3, arena.functions.submitResult(battle_id, winner, m_hash)
     )
 
     await save_battle(
@@ -239,16 +250,16 @@ async def resolve_tournament(w3, nft, tournament, tid: int, bracket_seed: int):
         if existing and existing.status == "resolved":
             return
 
-    entrant_ids = tournament.functions.getEntrants(tid).call()
+    entrant_ids = await _off_loop(tournament.functions.getEntrants(tid).call)
     log.info("Resolving tournament %s: %d entrants", tid, len(entrant_ids))
 
-    fighters = {aid: _fighter_from_chain(nft, aid) for aid in entrant_ids}
+    fighters = {aid: await _off_loop(_fighter_from_chain, nft, aid) for aid in entrant_ids}
     record = run_tournament(bracket_seed, fighters)
     b_hash = bracket_hash(record)
     podium = record["podium"]
 
-    tx_hash = _send_tx(
-        w3,
+    tx_hash = await _off_loop(
+        _send_tx, w3,
         tournament.functions.submitPodium(
             tid,
             podium["first"],
@@ -320,7 +331,7 @@ async def retry_unsettled_solo(w3, solo) -> None:
         # though we never saw the receipt — resubmitting then would just
         # revert GameNotPending and look like a new failure.
         try:
-            onchain = solo.functions.getGame(game_id).call()
+            onchain = await _off_loop(solo.functions.getGame(game_id).call)
             status = onchain[4]
         except Exception:
             log.exception("solo %s: getGame failed, will retry next tick", game_id)
@@ -354,8 +365,8 @@ async def retry_unsettled_solo(w3, solo) -> None:
         try:
             m_hash = bytes.fromhex(m_hash_hex[2:] if m_hash_hex.startswith("0x") else m_hash_hex) \
                 if m_hash_hex else moves_hash(moves or {})
-            tx_hash = _send_tx(
-                w3, solo.functions.submitResult(game_id, bool(won), m_hash)
+            tx_hash = await _off_loop(
+                _send_tx, w3, solo.functions.submitResult(game_id, bool(won), m_hash)
             )
         except Exception as e:
             log.error("solo %s: settlement retry failed (%s)", game_id, e)
@@ -409,7 +420,7 @@ async def reconcile_open_solo(w3, solo) -> None:
 
     for game_id in open_ids:
         try:
-            status = solo.functions.getGame(game_id).call()[4]
+            status = (await _off_loop(solo.functions.getGame(game_id).call))[4]
         except Exception:
             continue  # RPC blip — try again next tick
         if status == _ST_PENDING:
@@ -467,8 +478,8 @@ async def sweep_stale_solo(w3, nft, solo) -> None:
 
 
 async def open_league(league_contract, league_id: int, seed: int) -> None:
-    room = league_contract.functions.rooms(league_id).call()
-    entrant_ids = league_contract.functions.getEntrants(league_id).call()
+    room = await _off_loop(league_contract.functions.rooms(league_id).call)
+    entrant_ids = await _off_loop(league_contract.functions.getEntrants(league_id).call)
     await save_league(league_id, seed, room[3], room[4], entrant_ids)
 
 
@@ -570,8 +581,8 @@ async def finalize_ended_leagues(submit) -> None:
 
 
 async def sync_minted_agents(nft, from_block: int, to_block: int) -> None:
-    events = nft.events.AgentMinted().get_logs(
-        from_block=from_block, to_block=to_block
+    events = await _off_loop(
+        nft.events.AgentMinted().get_logs, from_block=from_block, to_block=to_block
     )
     if not events:
         return
@@ -725,7 +736,7 @@ async def run_listener() -> None:
     log.info("Listener started at block %s", last_block)
     while True:
         try:
-            current = w3.eth.block_number
+            current = await _off_loop(w3.eth.get_block_number)
             if current > last_block:
                 # Never ask for more than the RPC's eth_getLogs window. A
                 # backlog bigger than that (e.g. after a restart or RPC outage)
@@ -737,17 +748,17 @@ async def run_listener() -> None:
                 await sync_minted_agents(nft, frm, to)
 
                 # Accepted challenges: fetch pairing from getBattle
-                for ev in arena.events.ChallengeAccepted().get_logs(
-                    from_block=frm, to_block=to
+                for ev in await _off_loop(
+                    arena.events.ChallengeAccepted().get_logs, from_block=frm, to_block=to
                 ):
                     bid = ev["args"]["battleId"]
-                    b = arena.functions.getBattle(bid).call()
+                    b = await _off_loop(arena.functions.getBattle(bid).call)
                     await resolve_battle(
                         w3, nft, arena, bid, b[0], b[1], ev["args"]["seed"]
                     )
 
-                for ev in arena.events.QuickMatchStarted().get_logs(
-                    from_block=frm, to_block=to
+                for ev in await _off_loop(
+                    arena.events.QuickMatchStarted().get_logs, from_block=frm, to_block=to
                 ):
                     await resolve_battle(
                         w3,
@@ -760,12 +771,12 @@ async def run_listener() -> None:
                     )
 
                 if solo is not None:
-                    for ev in solo.events.SoloPlayed().get_logs(
-                        from_block=frm, to_block=to
+                    for ev in await _off_loop(
+                        solo.events.SoloPlayed().get_logs, from_block=frm, to_block=to
                     ):
                         await index_solo(ev)
-                    for ev in solo.events.SoloReclaimed().get_logs(
-                        from_block=frm, to_block=to
+                    for ev in await _off_loop(
+                        solo.events.SoloReclaimed().get_logs, from_block=frm, to_block=to
                     ):
                         await index_solo_reclaimed(ev)
                     # catches reclaims/resolutions from blocks we never
@@ -777,8 +788,8 @@ async def run_listener() -> None:
                     await sweep_stale_solo(w3, nft, solo)
 
                 if league is not None:
-                    for ev in league.events.LeagueActivated().get_logs(
-                        from_block=frm, to_block=to
+                    for ev in await _off_loop(
+                        league.events.LeagueActivated().get_logs, from_block=frm, to_block=to
                     ):
                         await open_league(
                             league,
@@ -787,14 +798,14 @@ async def run_listener() -> None:
                         )
 
                     async def submit(league_id, top3, s_hash):
-                        return _send_tx(w3, league.functions.submitStandings(
+                        return await _off_loop(_send_tx, w3, league.functions.submitStandings(
                             league_id, *top3, s_hash))
 
                     await finalize_ended_leagues(submit)
 
                 if shop is not None:
-                    for ev in shop.events.ItemPurchased().get_logs(
-                        from_block=frm, to_block=to
+                    for ev in await _off_loop(
+                        shop.events.ItemPurchased().get_logs, from_block=frm, to_block=to
                     ):
                         await grant_purchase(
                             ev["args"]["buyer"].lower(), ev["args"]["itemId"],
@@ -802,8 +813,8 @@ async def run_listener() -> None:
                         )
 
                 if tournament is not None:
-                    for ev in tournament.events.TournamentStarted().get_logs(
-                        from_block=frm, to_block=to
+                    for ev in await _off_loop(
+                        tournament.events.TournamentStarted().get_logs, from_block=frm, to_block=to
                     ):
                         await resolve_tournament(
                             w3,

@@ -25,6 +25,9 @@ export interface FighterSnap {
   move: -1 | 0 | 1;
   /** match time the current jump began, -1 on the ground */
   jump_started: number;
+  /** match times a block and a jump are possible again; missing on older servers */
+  block_ready_at?: number;
+  jump_ready_at?: number;
   /** match time the signature move is ready again; null = this fighter has none */
   skill_ready_at: number | null;
   /** its full cooldown, ms */

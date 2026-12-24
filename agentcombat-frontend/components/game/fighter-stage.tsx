@@ -15,9 +15,21 @@ import { castsSuper, superArt } from '@/components/game/super-art';
  * strikes run off the server's own wind-up clock, so a fist is fully
  * stretched at the moment the hit is judged. What you see is what you can
  * block.
+ *
+ * Your own fighter doesn't wait for the server: a tap starts the move at once
+ * (see `press` and `act`). When the server's answer arrives the move keeps
+ * going, now timed to the server's hit. If the server refused it, the fighter
+ * eases back. Nothing about who gets hit is ever decided here.
  */
 
+/** Moves that can start before the server answers. */
+export type Act = 'light' | 'heavy' | 'super' | 'defend' | 'jump' | 'skill';
+
 export interface FighterStageHandle {
+  /** the attack button went down; whether it's a punch or a kick isn't known yet */
+  press(): void;
+  /** a move was sent. True if your fighter has started it. */
+  act(kind: Act): boolean;
   state(s: StateMsg): void;
   reset(): void;
 }
@@ -50,6 +62,27 @@ interface Actor {
   drawn: Drawn | null;
 }
 
+/** What your fighter is doing ahead of the server. Times are match time, except
+ *  `sent`, which is local. `sent` 0 = the button is still down. */
+interface Ahead {
+  strike: { kind: 'light' | 'heavy' | 'super'; from: number; pressed: number; sent: number } | null;
+  guard: number;             // local time a block was sent, 0 = none
+  jump: { from: number; sent: number; real: number } | null;
+  skill: number;             // local time a skill was sent
+  /** a refused strike eases out from here */
+  undo: { q: number; at: number } | null;
+  q: number;                 // last frame's strike curve
+  /** tap to answer, measured from real answers */
+  delay: number;
+  /** wind-up lengths, as last seen from the server */
+  len: Record<'light' | 'heavy' | 'super', number>;
+}
+const ahead = (): Ahead => ({
+  strike: null, guard: 0, jump: null, skill: 0, undo: null, q: 0, delay: 120,
+  len: { light: 375, heavy: 600, super: 900 },
+});
+const HOLD_MS = 350;         // held this long, an attack is a kick (combat.tsx)
+
 const actor = (x: number): Actor => ({
   x, shown: false, walk: 0, stride: 0, move: 'jab', count: 0, windEnds: -1, windLen: 1,
   skillAt: -9999, struckAt: -9999, hurtAt: -9999, hurtPower: 0, guardAt: -9999, parryAt: -9999,
@@ -75,6 +108,7 @@ export const FighterStage = forwardRef<FighterStageHandle, Props>(
     const fighters = useRef<(Fighter | null)[]>([null, null]);
     const actors = useRef<Actor[]>([actor(310), actor(690)]);
     const cam = useRef({ k: 0, x: 500 });   // 0 = whole arena, 1 = pushed in on a super
+    const mine = useRef<Ahead>(ahead());
     const snap = useRef<{ s: StateMsg; at: number; paused: boolean } | null>(null);
 
     useEffect(() => {
@@ -86,8 +120,68 @@ export const FighterStage = forwardRef<FighterStageHandle, Props>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [skins[0], skins[1]]);
 
+    /** Match time right now, carried on from the last snapshot. */
+    const clockNow = () => {
+      const c = snap.current;
+      return !c ? 0 : c.paused ? c.s.t : c.s.t + Math.min(150, performance.now() - c.at);
+    };
+    const moveOf = (i: number, kind: string, count: number): Move =>
+      kind === 'super' ? (castsSuper(fighters.current[i]?.id) ? 'summon' : 'super')
+        : kind === 'skill' ? (fighters.current[i]?.id === 'av_voltex' ? 'dash' : 'cast')
+        : kind === 'heavy' ? 'kick' : count % 2 ? 'jab' : 'cross';
+    /** Could the server accept this, by the time it gets there? */
+    const can = (kind: Act | 'press') => {
+      const c = snap.current, m = mine.current;
+      if (!c || c.s.over) return false;
+      const f = c.s.fighters[0], now = clockNow(), there = now + m.delay / 2;
+      if (there < f.staggered_until || there < f.exhausted_until || f.jump_started >= 0 || m.jump) return false;
+      const idle = f.phase === 'idle' || (f.phase === 'cooldown' && f.phase_ends_at <= there);
+      const striking = !idle || !!m.strike?.sent;
+      if (kind === 'defend') return there >= (f.block_ready_at ?? 0) && !f.blocking && !m.guard;
+      if (kind === 'jump') {
+        return there >= (f.jump_ready_at ?? 0) && !f.blocking && !m.guard && f.phase !== 'windup' && !m.strike?.sent;
+      }
+      if (kind === 'skill') {
+        return f.skill_ready_at !== null && there >= f.skill_ready_at && f.phase !== 'windup' && !m.strike?.sent;
+      }
+      return !striking && (kind !== 'super' || f.super_ready);
+    };
+    const start = (kind: 'light' | 'heavy' | 'super', sent: number) => {
+      const a = actors.current[0], m = mine.current, now = clockNow();
+      a.count++;
+      a.move = moveOf(0, kind, a.count);
+      m.undo = null;
+      m.strike = { kind, from: now, pressed: performance.now(), sent };
+      a.windEnds = now + m.delay + m.len[kind];
+      a.windLen = a.windEnds - now;
+    };
+
     useImperativeHandle(ref, () => ({
+      press() {
+        if (can('press')) start('light', 0);
+      },
+      act(kind) {
+        const m = mine.current, a = actors.current[0], local = performance.now();
+        const held = m.strike && !m.strike.sent ? m.strike : null;
+        const ok = can(kind);
+        if (kind === 'light' || kind === 'heavy' || kind === 'super') {
+          if (!ok) { if (held) { m.undo = { q: m.q, at: local }; m.strike = null; a.windEnds = -1; } return false; }
+          if (!held) { start(kind, local); return true; }
+          held.sent = local;
+          if (held.kind !== kind) { held.kind = kind; a.move = moveOf(0, kind, a.count); }
+          a.windEnds = clockNow() + m.delay + m.len[kind];
+          a.windLen = a.windEnds - held.from;
+          return true;
+        }
+        if (!ok) return false;
+        if (kind === 'defend') m.guard = local;
+        else if (kind === 'jump') m.jump = { from: clockNow(), sent: local, real: -1 };
+        else { m.skill = local; a.skillAt = clockNow(); }
+        return true;
+      },
       reset() {
+        // the connection's delay and the wind-up lengths are still worth knowing
+        mine.current = { ...ahead(), delay: mine.current.delay, len: mine.current.len };
         actors.current = [actor(310), actor(690)];
         cam.current = { k: 0, x: 500 };
         snap.current = null;
@@ -95,15 +189,34 @@ export const FighterStage = forwardRef<FighterStageHandle, Props>(
       state(s) {
         const paused = Boolean(s.paused);
         snap.current = { s, at: performance.now(), paused };
+        const m = mine.current, local = performance.now();
+        const answered = (sent: number) => {
+          m.delay += (Math.min(400, local - sent) - m.delay) * 0.4;
+        };
+        /** when the strike under way began on screen, if that was before the server's own start */
+        let began = Infinity;
+        const own = s.fighters[0];
+        if (m.strike?.sent && own.phase === 'windup' && own.phase_ends_at > s.t) {
+          if (own.attack_kind === m.strike.kind) {
+            answered(m.strike.sent);
+            began = m.strike.from;
+            actors.current[0].windEnds = own.phase_ends_at;
+            actors.current[0].windLen = Math.max(120, own.phase_ends_at - began);
+          }
+          m.strike = null;
+        }
+        if (m.guard && own.blocking) { answered(m.guard); m.guard = 0; }
+        if (m.jump) {
+          if (own.jump_started >= 0) m.jump.real = own.jump_started;
+          else if (m.jump.real >= 0) m.jump = null;      // landed
+        }
         s.fighters.forEach((f, i) => {
           const a = actors.current[i];
           if (f.phase === 'windup' && f.phase_ends_at !== a.windEnds) {
             a.windEnds = f.phase_ends_at;
             a.windLen = Math.max(120, f.phase_ends_at - s.t);
             a.count++;
-            a.move = f.attack_kind === 'super' ? (castsSuper(fighters.current[i]?.id) ? 'summon' : 'super')
-              : f.attack_kind === 'skill' ? (fighters.current[i]?.id === 'av_voltex' ? 'dash' : 'cast')
-              : f.attack_kind === 'heavy' ? 'kick' : a.count % 2 ? 'jab' : 'cross';
+            a.move = moveOf(i, f.attack_kind, a.count);
           }
         });
         for (const e of s.events) {
@@ -111,11 +224,16 @@ export const FighterStage = forwardRef<FighterStageHandle, Props>(
           if (!who) continue;
           switch (e.kind) {
             case 'skill':
-              who.skillAt = e.t;
+              if (e.who === 0 && m.skill && local - m.skill < 600) m.skill = 0;   // already glowing
+              else who.skillAt = e.t;
               if (snap.current!.s.fighters[e.who].phase === 'windup') who.windLen = Math.max(120, who.windEnds - e.t);
               break;
             case 'windup': case 'super_start':
-              who.windLen = Math.max(120, who.windEnds - e.t);
+              if (e.who === 0) {
+                const kind = e.kind === 'super_start' ? 'super' : e.attack as 'light' | 'heavy';
+                if (who.windEnds > e.t) m.len[kind] = who.windEnds - e.t;
+              }
+              who.windLen = Math.max(120, who.windEnds - (e.who === 0 ? Math.min(e.t, began) : e.t));
               break;
             case 'hit': case 'super_hit':
               who.struckAt = e.t; other.hurtAt = e.t;
@@ -171,6 +289,26 @@ export const FighterStage = forwardRef<FighterStageHandle, Props>(
         // a super takes over the camera: in on whoever is winding up, then
         // across to whoever it lands on
         const [A, B] = actors.current;
+
+        // your fighter, a step ahead of the server
+        const m = mine.current, own = cur.s.fighters[0];
+        const waited = m.delay * 2 + 250;                // no answer by then = refused
+        if (cur.s.over) { m.strike = null; m.guard = 0; m.jump = null; }
+        if (m.strike) {
+          const st = m.strike;
+          const stopped = now < own.staggered_until || (st.sent > 0 && time - st.sent > waited);
+          if (stopped) { m.undo = { q: m.q, at: time }; m.strike = null; A.windEnds = -1; } else if (!st.sent) {
+            // button still down: stay cocked, and turn into a kick when it would be one
+            if (st.kind === 'light' && time - st.pressed >= HOLD_MS) { st.kind = 'heavy'; A.move = 'kick'; }
+            A.windEnds = now + m.delay + m.len[st.kind];
+            A.windLen = A.windEnds - st.from;
+          } else A.windEnds = Math.max(A.windEnds, now + 130);   // never strike before the server says so
+        }
+        if (m.guard && time - m.guard > waited) m.guard = 0;
+        if (m.jump && m.jump.real < 0 && time - m.jump.sent > waited) m.jump = null;
+        const seen: FighterSnap[] = [
+          m.strike ? { ...own, phase: 'windup', attack_kind: m.strike.kind } : own, cur.s.fighters[1]];
+
         const caster = cur.s.fighters.findIndex((f, i) => {
           const m = actors.current[i];
           return (f.phase === 'windup' && f.attack_kind === 'super')
@@ -185,7 +323,7 @@ export const FighterStage = forwardRef<FighterStageHandle, Props>(
         cam.current.k += ((zoomed ? 1 : 0) - cam.current.k) * Math.min(1, dt / 170);
         const push = still ? 0 : cam.current.k;
         const unit = (H * (0.57 + push * 0.11)) / BODY;
-        cur.s.fighters.forEach((f, i) => {
+        seen.forEach((f, i) => {
           const a = actors.current[i];
           const target = f.x ?? (i ? 690 : 310);
           if (!a.shown) { a.x = target; a.shown = true; }
@@ -194,7 +332,7 @@ export const FighterStage = forwardRef<FighterStageHandle, Props>(
           const moved = (a.x - before) * (i ? -1 : 1);
           a.walk += moved / 34;
           a.stride += ((Math.abs(moved) > dt * 0.03 ? 1 : 0) - a.stride) * Math.min(1, dt / 90);
-          a.guard += ((f.blocking || clock - a.guardAt < 180 ? 1 : 0) - a.guard) * Math.min(1, dt / 38);
+          a.guard += ((f.blocking || clock - a.guardAt < 180 || (i === 0 && m.guard) ? 1 : 0) - a.guard) * Math.min(1, dt / 38);
         });
 
         // follow the fight when the arena is wider than the screen
@@ -211,20 +349,31 @@ export const FighterStage = forwardRef<FighterStageHandle, Props>(
         const sx = (x: number) => W / 2 + (x - mid) * unit;
 
         // the one attacking is drawn on top
-        const front = cur.s.fighters[1].phase === 'windup'
-          || (B.struckAt > A.struckAt && cur.s.fighters[0].phase !== 'windup') ? 1 : 0;
+        const front = seen[1].phase === 'windup'
+          || (B.struckAt > A.struckAt && seen[0].phase !== 'windup') ? 1 : 0;
         for (const i of [1 - front, front]) {
-          const a = actors.current[i], f = cur.s.fighters[i], body = fighters.current[i];
+          const a = actors.current[i], f = seen[i], body = fighters.current[i];
           if (!body) continue;
           const k = (unit * BODY) / body.height;
           const foe = actors.current[1 - i];
           const reach = Math.abs(foe.x - a.x) * unit / k;
-          const air = f.jump_started >= 0 ? clamp((clock - f.jump_started) / JUMP_MS) : 0;
+          // a jump that began on the tap lasts until the server's own lands
+          const j = i === 0 ? m.jump : null;
+          const air = j ? clamp((clock - j.from) / (JUMP_MS + (j.real >= 0 ? j.real - j.from : m.delay)))
+            : f.jump_started >= 0 ? clamp((clock - f.jump_started) / JUMP_MS) : 0;
           const up = 4 * air * (1 - air);
           const y = floor - up * BODY * 0.27 * unit;
           const won = cur.s.over && cur.s.winner === i;
           const fall = a.dead ? clamp((time - a.dead) / 620) : 0;
-          const pose = poseFor(a, f, body, clock, time, reach, up, won, fall);
+          let q = strikeCurve(a, f, clock);
+          if (i === 0) {
+            if (m.undo && f.phase !== 'windup') {
+              const t = (time - m.undo.at) / 140;
+              if (t < 1) q = m.undo.q * (1 - ease(clamp(t))); else m.undo = null;
+            }
+            m.q = q;
+          }
+          const pose = poseFor(a, f, body, clock, time, reach, up, won, fall, q);
 
           // ground shadow
           g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -304,7 +453,7 @@ export const FighterStage = forwardRef<FighterStageHandle, Props>(
 
         // anything thrown flies over both fighters
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        cur.s.fighters.forEach((f, i) => {
+        seen.forEach((f, i) => {
           const a = actors.current[i], foe = actors.current[1 - i], body = fighters.current[i];
           if (!body) return;
           if (a.move === 'super' || a.move === 'summon') {
@@ -346,7 +495,7 @@ function strikeCurve(a: Actor, f: FighterSnap, clock: number): number {
 
 function poseFor(
   a: Actor, f: FighterSnap, body: Fighter, clock: number, time: number,
-  reach: number, up: number, won: boolean, fall: number,
+  reach: number, up: number, won: boolean, fall: number, q: number,
 ): Pose {
   const breath = Math.sin(time / (clock < f.exhausted_until ? 150 : 430) + (a.x > 500 ? 1.7 : 0));
   // guard-up stance; Orion keeps both hands on the rifle
@@ -381,7 +530,6 @@ function poseFor(
   }
 
   // ---- strikes
-  const q = strikeCurve(a, f, clock);
   if (q !== 0) {
     const back = Math.max(0, -q), out = Math.max(0, q);
     // stretch until the glove is on the other fighter's chest

@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -125,19 +126,8 @@ async def _starknet_payout_health() -> dict:
     }
 
 
-@router.get("/health")
-async def payout_health():
-    """Is the staking system actually able to pay winners right now?
-
-    Exists because the failure this detects is invisible from inside the
-    game: fights play perfectly, the player sees VICTORY, and the payout
-    silently never happens. The three things that break it are all
-    readable from the chain, so the UI can warn *before* someone stakes.
-    """
+def _base_payout_health() -> dict:
     s = get_settings()
-    if s.is_starknet:
-        return await _starknet_payout_health()
-
     from eth_account import Account
 
     from ..chain.client import get_contracts, get_w3
@@ -196,6 +186,22 @@ async def payout_health():
         out["can_pay_gas"] and out["signer_authorized"] and out["house_funded"]
     )
     return out
+
+
+@router.get("/health")
+async def payout_health():
+    """Is the staking system actually able to pay winners right now?
+
+    Exists because the failure this detects is invisible from inside the
+    game: fights play perfectly, the player sees VICTORY, and the payout
+    silently never happens. The three things that break it are all
+    readable from the chain, so the UI can warn *before* someone stakes.
+    """
+    s = get_settings()
+    if s.is_starknet:
+        return await _starknet_payout_health()
+    # web3 blocks, and live fights share this event loop
+    return await asyncio.to_thread(_base_payout_health)
 
 
 @router.get("/games/{game_id}")

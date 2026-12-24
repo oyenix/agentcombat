@@ -249,6 +249,9 @@ class Combatant:
             "x": round(self.x),
             "move": self.move_dir,
             "jump_started": round(self.jump_started),
+            # so the client only starts a block or a jump that will be accepted
+            "block_ready_at": round(self.block_cooldown_until),
+            "jump_ready_at": round(self.jump_ready_at),
             "super_meter": round(self.super_meter, 1),
             "super_ready": self.super_ready,
             "skill_ready_at": round(self.skill_ready_at) if self.ability else None,

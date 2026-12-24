@@ -26,7 +26,7 @@ import { Switch } from '@/components/ui/switch';
 import Link from 'next/link';
 import { Settings, X, Swords, Star, ChevronUp, ChevronLeft, Coins, Loader2, Flame, ArrowRight, Brain, Check, Dumbbell, Eye, Move } from 'lucide-react';
 import { useLandscapeGameMode } from '@/lib/game-mode';
-import { FighterStage, type FighterStageHandle } from '@/components/game/fighter-stage';
+import { FighterStage, type Act, type FighterStageHandle } from '@/components/game/fighter-stage';
 import { PixelFx, type PixelFxHandle } from '@/components/game/pixel-fx';
 import { LESSONS, TutorialCoach, type Highlight, type TutorialState } from '@/components/game/tutorial';
 import type { FighterSnap } from '@/lib/combat-client';
@@ -227,6 +227,8 @@ export function CombatView({ tutorial = false, pvp = false }: {
   );
   const wsRef = useRef<WebSocket | null>(null);
   const holdStart = useRef<number>(0);
+  /** when your own jump last made its sound, on the tap */
+  const jumpHeard = useRef(0);
   const floatId = useRef(0);
   const vol = settings.sfx ? settings.masterVolume : 0;
 
@@ -431,7 +433,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
           break;
         }
         case 'jump':
-          sfx.jump(vol);
+          if (self === 1 || Date.now() - jumpHeard.current > 800) sfx.jump(vol);
           break;
         case 'windup':
           if (e.who === 1) sfx.windup(vol);
@@ -706,26 +708,32 @@ export function CombatView({ tutorial = false, pvp = false }: {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }, []);
   const buzz = (p: number | number[]) => { if (settings.haptics) haptic(p); };
-  const attackDown = () => { holdStart.current = Date.now(); };
+  // Each tap moves your fighter at once; the server's answer follows.
+  const act = (kind: Act) => fightRef.current?.act(kind) ?? false;
+  const attack = (heavy: boolean) => {
+    send({ type: 'attack', heavy });
+    if (act(heavy ? 'heavy' : 'light')) sfx.whiff(vol * 0.4);
+  };
+  const attackDown = () => { holdStart.current = Date.now(); fightRef.current?.press(); };
   const attackUp = () => {
     if (!holdStart.current) return;
     const heavy = Date.now() - holdStart.current >= 350;
     holdStart.current = 0;
-    send({ type: 'attack', heavy });
+    attack(heavy);
     buzz(10);
   };
-  const defend = () => { send({ type: 'defend' }); buzz(10); };
+  const defend = () => { send({ type: 'defend' }); act('defend'); buzz(10); };
   // server re-checks the meter; this is just the request
-  const unleashSuper = () => { send({ type: 'super' }); buzz([15, 25, 40]); };
-  const skill = () => { send({ type: 'skill' }); buzz([10, 15, 20]); };
-  const jump = () => { send({ type: 'jump' }); buzz(8); };
+  const unleashSuper = () => { send({ type: 'super' }); act('super'); buzz([15, 25, 40]); };
+  const skill = () => { send({ type: 'skill' }); act('skill'); buzz([10, 15, 20]); };
+  const jump = () => { send({ type: 'jump' }); if (act('jump')) { sfx.jump(vol); jumpHeard.current = Date.now(); } buzz(8); };
 
   // Keyboard. Handlers live in a ref so the listeners bind once per fight.
   const keys = useRef<Record<string, () => void>>({});
   keys.current = {
     KeyW: jump, ArrowUp: jump, Space: jump,
-    KeyJ: () => { send({ type: 'attack', heavy: false }); },
-    KeyK: () => { send({ type: 'attack', heavy: true }); },
+    KeyJ: () => attack(false),
+    KeyK: () => attack(true),
     KeyL: defend, KeyS: defend, ArrowDown: defend,
     KeyI: unleashSuper,
     KeyU: skill,
