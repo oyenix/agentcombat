@@ -392,6 +392,13 @@ export const walletApi = {
       body: { pin, ...(currentPin ? { current_pin: currentPin } : {}) },
     }),
 
+  /** Ask for the Starknet account to be deployed for free. "unavailable" = not today. */
+  deployStarknet: (token: string) =>
+    req<{ status: string }>('/wallet/deploy-starknet', { method: 'POST', token }),
+
+  starknetStatus: (token: string) =>
+    req<{ status: string }>('/wallet/starknet-status', { token }),
+
   /** Returns a single-use grant, valid ~2 minutes. */
   verifyPin: (token: string, pin: string) =>
     req<{ signing_grant: string; expires_in: number }>('/wallet/verify-pin', {

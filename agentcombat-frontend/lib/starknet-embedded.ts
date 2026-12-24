@@ -4,8 +4,8 @@
  * The wallet service derives an Argent v0.4.0 account from the player's seed.
  * On Starknet an account is a contract, so its address exists before the
  * account does: it has to be deployed once, paid from its own STRK, before
- * it can sign or send. That happens here on first use, unless the wallet
- * service has already done it for free.
+ * it can sign or send. That happens here on first use: the wallet service does
+ * it for free if it can, otherwise the player's own STRK pays.
  *
  * Only ever loaded with a dynamic import(): starknet.js is large, and nobody
  * else needs it.
@@ -56,16 +56,45 @@ function readable(e: any): Error {
   return new Error(reasons[0] ?? text.slice(0, 160));
 }
 
-/** Deploy the account if it isn't on-chain yet. */
-export async function ensureDeployed(
-  account: Account, wait: (txHash: string) => Promise<unknown>,
-): Promise<void> {
+async function deployed(account: Account): Promise<boolean> {
   try {
     await account.provider.getClassHashAt(account.address);
-    return;
+    return true;
   } catch (e: any) {
     if (!/contract not found/i.test(String(e?.message))) throw e;
+    return false;
   }
+}
+
+/** The wallet service's free setup. */
+export interface FreeSetup {
+  start: () => Promise<{ status: string }>;
+  status: () => Promise<{ status: string }>;
+}
+
+/** True once the service has deployed the account, false if it can't. */
+async function deployedForFree(account: Account, free: FreeSetup): Promise<boolean> {
+  try {
+    const { status } = await free.start();
+    if (status === 'unavailable') return false;
+  } catch {
+    return false;     // not switched on, or the service is unreachable
+  }
+  for (let i = 0; i < 45; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    // the chain is the truth; the service's node can be ahead of ours
+    if (await deployed(account).catch(() => false)) return true;
+    if ((await free.status().catch(() => null))?.status === 'failed') return false;
+  }
+  // It may still land, so don't also charge the player for it.
+  throw new Error('Your Starknet account is still being set up. Try again in a minute.');
+}
+
+/** Deploy the account if it isn't on-chain yet. */
+export async function ensureDeployed(
+  account: Account, wait: (txHash: string) => Promise<unknown>, free: FreeSetup,
+): Promise<void> {
+  if (await deployed(account) || await deployedForFree(account, free)) return;
   const pub = await account.signer.getPubKey();
   try {
     const { transaction_hash } = await account.deployAccount({

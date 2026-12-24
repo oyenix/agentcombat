@@ -179,7 +179,7 @@ export function WalletView() {
             another wallet — on <b className="text-foreground">{network.label}{starknet ? '' : ` (chain ${chain.id})`}</b>.
             You need a small amount for gas before you can mint an agent, and more if you
             want to stake on fights.
-            {starknet && embedded && ' Your first action also sets up your Starknet account, which costs a small one-time fee.'}
+            {starknet && embedded && ' Your first action also sets up your Starknet account, which can take a minute.'}
           </p>
         </div>
       )}

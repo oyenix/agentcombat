@@ -384,8 +384,6 @@ async def open_session(provider: str, uid: str, request: Request) -> dict:
     wallet, created = await find_or_create(provider, uid)
     address = wallet["address"]
     await log_event(address, "created" if created else f"login:{provider}", request)
-    if starknet_deploy.AUTO:
-        start_deploy(wallet)
     return {
         "address": address, "evm_address": address, "starknet_address": wallet["starknet_address"],
         "solana_address": wallet["solana_address"], "stellar_address": wallet["stellar_address"],
@@ -720,16 +718,12 @@ def in_background(job) -> None:
 
 
 async def deploy_wallet(wallet: asyncpg.Record) -> None:
+    """The wallet must be claimed first."""
     try:
-        key = keys.starknet_key(read_seed(wallet))[1]
-        await starknet_deploy.deploy(db, wallet["address"], key)
+        pub = keys.private_to_stark_key(int(keys.starknet_key(read_seed(wallet))[1], 16))
+        await starknet_deploy.deploy(db, wallet["address"], pub)
     except Exception as e:   # never let one wallet stop the rest
         print(f"[starknet] {wallet['address']}: {e!r}")
-
-
-def start_deploy(wallet: asyncpg.Record) -> None:
-    if starknet_deploy.configured and wallet["starknet_status"] != "deployed":
-        in_background(deploy_wallet(wallet))
 
 
 @app.get("/wallet/starknet-status")
@@ -740,12 +734,17 @@ async def starknet_status(wallet: asyncpg.Record = Depends(current_wallet)):
 
 @app.post("/wallet/deploy-starknet")
 async def deploy_starknet(wallet: asyncpg.Record = Depends(current_wallet)):
-    """Starts in the background; ask /wallet/starknet-status for the result."""
+    """The website asks for this on a player's first Starknet action, not at login, so
+    nothing is spent on players who never use Starknet. Runs in the background; ask
+    /wallet/starknet-status for the result. "unavailable" = not today, the daily cap is used up."""
     if not starknet_deploy.configured:
         raise HTTPException(503, "Free Starknet setup is not switched on")
     rate_limit(f"starknet:{wallet['address']}", 5, 3600)
-    start_deploy(wallet)
-    return {"status": wallet["starknet_status"] or "queued"}
+    if await starknet_deploy.claim(db, wallet["address"]):
+        in_background(deploy_wallet(wallet))
+        return {"status": "pending"}
+    status = await db.fetchval("select starknet_status from wallet.wallets where address = $1", wallet["address"])
+    return {"status": status if status in ("pending", "deployed") else "unavailable"}
 
 
 @app.post("/admin/starknet-provision-all")
@@ -760,6 +759,7 @@ async def deploy_all(limit: int = 25, x_admin_key: str = Header("")):
 
     async def run():
         for w in wallets:
-            await deploy_wallet(w)
+            if await starknet_deploy.claim(db, w["address"]):
+                await deploy_wallet(w)
     in_background(run())
     return {"queued": len(wallets)}

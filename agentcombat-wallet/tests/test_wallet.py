@@ -11,7 +11,7 @@ os.environ.update(DATABASE_URL=url, WALLET_ENC_KEY="e" * 40, JWT_SECRET="j" * 40
                   SUPABASE_URL="https://auth.test", SUPABASE_ANON_KEY="anon",
                   CORS_ORIGINS="https://agentcombat.xyz", SESSION_HOURS="24", RESET_HOLD_SECONDS="86400",
                   TELEGRAM_BOT_TOKEN="bot", ADMIN_KEY="admin", STARKNET_RPC_URL="http://localhost:1",
-                  STARKNET_FUNDER_ADDRESS="0x1", STARKNET_FUNDER_PRIVATE_KEY="0x2", STARKNET_AUTO_DEPLOY="false")
+                  STARKNET_FUNDER_ADDRESS="0x1", STARKNET_FUNDER_PRIVATE_KEY="0x2")
 import httpx
 import main
 
@@ -285,39 +285,40 @@ async def more_logins(c):
 
 
 async def starknet_setup(c):
-    """The network is replaced by a stub that keeps balances; the rest is real."""
+    """The network is replaced by a stub that runs the funder's calls; the rest is real."""
     sd = main.starknet_deploy
     from starknet_py.net.client_errors import ClientError
     from starknet_py.net.client_models import ResourceBounds, ResourceBoundsMapping
-    chain, sent = {"deployed": set(), "balance": {}, "fail": False}, []
+    chain, sent = {"deployed": set(), "balance": 10**18, "fail": False}, []
 
     class Client:
         def __init__(self, node_url): pass
         async def get_class_hash_at(self, a):
             if a not in chain["deployed"]:
                 raise ClientError("Contract not found")
-        async def deploy_account(self, tx):
-            if chain["fail"]:
-                raise RuntimeError("node is down")
-            chain["deployed"].add(tx)
-            return type("R", (), {"transaction_hash": 0xD})
         async def wait_for_tx(self, h): pass
 
-    class Player:
-        def __init__(self, address): self.address = address
-        async def get_balance(self, _): return chain["balance"].get(self.address, 0)
-        async def sign_deploy_account_v3(self, **_): return self.address
+    class Funder:
+        def __init__(self, **_): pass
+        async def get_nonce(self): return len(sent)
+        async def get_balance(self, _): return chain["balance"]
+        async def execute_v3(self, call, nonce, resource_bounds):
+            await asyncio.sleep(0.01)
+            if chain["fail"]:
+                raise RuntimeError("node is down")
+            assert nonce == len(sent), "two transactions used one nonce"
+            assert call.to_addr == sd.DEPLOYER   # never a transfer to the player
+            class_hash, salt, unique, size, *args = call.calldata
+            assert unique == 0 and size == len(args) == 3
+            sent.append(sd.keys.compute_address(
+                salt=salt, class_hash=class_hash, constructor_calldata=args, deployer_address=0))
+            chain["deployed"].add(sent[-1])
+            return type("R", (), {"transaction_hash": 0xD})
 
     async def bounds(*_):
-        one = ResourceBounds(100, 5)
-        return ResourceBoundsMapping(l1_gas=one, l2_gas=ResourceBounds(0, 0), l1_data_gas=ResourceBounds(0, 0))
-
-    async def fund(_, to, amount):
-        await asyncio.sleep(0.01)
-        sent.append((to, amount)); chain["balance"][to] = chain["balance"].get(to, 0) + amount
-        return 0xF
-    sd.FullNodeClient, sd.fee_bounds, sd._fund = Client, bounds, fund
-    sd.account = lambda _, key: (Player(sd.keys.starknet_address(sd.KeyPair.from_private_key(int(key, 16)).public_key)), {})
+        return ResourceBoundsMapping(l1_gas=ResourceBounds(100, 5), l2_gas=ResourceBounds(0, 0),
+                                     l1_data_gas=ResourceBounds(0, 0))
+    sd.FullNodeClient, sd.Account, sd.fee_bounds = Client, Funder, bounds
 
     async def login(uid):
         main._hits.clear()
@@ -327,34 +328,51 @@ async def starknet_setup(c):
     async def settle():
         await asyncio.gather(*main._tasks)
 
+    async def start(h):
+        r = await c.post("/wallet/deploy-starknet", headers=h)
+        assert r.status_code == 200, r.text
+        return r.json()["status"]
+
     async def status(h):
         return (await c.get("/wallet/starknet-status", headers=h)).json()["status"]
 
+    # signing in costs nothing; asking many times deploys once, at the player's own address
     addr, h = await login("dave")
-    assert await status(h) == "not_started"
-    for _ in range(4):   # pressing the button many times pays once
-        assert (await c.post("/wallet/deploy-starknet", headers=h)).status_code == 200
     await settle()
-    assert await status(h) == "deployed" and sent == [(int(addr, 16), 500)]
+    assert await status(h) == "not_started" and not sent
+    assert [await start(h) for _ in range(4)] == ["pending"] * 4
+    await settle()
+    assert await status(h) == "deployed" and sent == [int(addr, 16)]
+    assert await start(h) == "deployed" and len(sent) == 1
 
-    # paid, then the node fails: trying again doesn't pay again
+    # a failure can be tried again
     addr, h = await login("erin")
     chain["fail"] = True
-    await c.post("/wallet/deploy-starknet", headers=h); await settle()
-    assert await status(h) == "failed"
+    await start(h); await settle()
+    assert await status(h) == "failed" and len(sent) == 1
     chain["fail"] = False
-    await c.post("/wallet/deploy-starknet", headers=h); await settle()
-    assert await status(h) == "deployed" and [a for a, _ in sent].count(int(addr, 16)) == 1
+    await start(h); await settle()
+    assert await status(h) == "deployed" and sent[1:] == [int(addr, 16)]
+
+    # an empty funder sends nothing, and an account the player deployed is only recorded
+    addr, h = await login("fay")
+    chain["balance"] = 499
+    await start(h); await settle()
+    assert await status(h) == "failed" and len(sent) == 2
+    chain["balance"] = 10**18
+    chain["deployed"].add(int(addr, 16))
+    await start(h); await settle()
+    assert await status(h) == "deployed" and len(sent) == 2
 
     # the daily cap holds when players arrive together, also through the admin endpoint
-    sd.DAILY_CAP, paid = 4, len(sent)
+    sd.DAILY_CAP = 5
     assert (await c.post("/admin/starknet-provision-all")).status_code == 403
     assert (await c.post("/admin/starknet-provision-all", headers={"x-admin-key": "é".encode()})).status_code == 403
-    for _, h in [await login(f"p{i}") for i in range(5)]:
-        await c.post("/wallet/deploy-starknet", headers=h)
+    players = [(await login(f"p{i}"))[1] for i in range(5)]
+    assert sorted(await asyncio.gather(*map(start, players))) == ["pending"] * 2 + ["unavailable"] * 3
     assert (await c.post("/admin/starknet-provision-all", headers={"x-admin-key": "admin"})).json()["queued"] > 0
     await settle()
-    assert len(sent) - paid == 2, sent
+    assert len(sent) == 4, sent
 
 
 asyncio.run(run())

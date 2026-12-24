@@ -331,7 +331,8 @@ and Stellar addresses. No other app uses these wallets.
    `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` to the same Supabase project.
 
 Optional, all off until set (see `agentcombat-wallet/.env.example`): Telegram
-login, and a funder account that sets up players' Starknet accounts for free.
+login, and a funder account that deploys players' Starknet accounts for free, on
+their first Starknet action. It pays the network fee directly; players are never sent STRK.
 Other logins (Discord, X, email, phone, passkeys...) work once they are switched on in
 Supabase, but the website only shows a Google button so far.
 

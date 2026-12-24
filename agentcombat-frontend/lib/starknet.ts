@@ -1,5 +1,5 @@
 import { keccak256, toBytes } from 'viem';
-import { getStarknetKey, loadSession, waitForUnlock } from './embedded-wallet';
+import { getStarknetKey, loadSession, waitForUnlock, walletApi } from './embedded-wallet';
 
 export const SN_SEPOLIA = '0x534e5f5345504f4c4941';
 
@@ -87,12 +87,16 @@ async function walletFor(account: string) {
 
 /** The Google-login account, unlocked and deployed; null for browser wallets. */
 async function embedded(account: string) {
-  if (!loadSession()) return null;
+  const session = loadSession();
+  if (!session) return null;
   if (!getStarknetKey()) await waitForUnlock();
   const key = getStarknetKey()!;
   const lib = await import('./starknet-embedded');
   const signer = lib.embeddedAccount(RPC_URL, account, key);
-  await lib.ensureDeployed(signer, waitForStarknet);
+  await lib.ensureDeployed(signer, waitForStarknet, {
+    start: () => walletApi.deployStarknet(session.token),
+    status: () => walletApi.starknetStatus(session.token),
+  });
   return { lib, signer };
 }
 

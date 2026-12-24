@@ -42,7 +42,7 @@ create table if not exists wallet.events (
 alter table wallet.wallets
   add column if not exists solana_address      text,
   add column if not exists stellar_address     text,
-  add column if not exists starknet_status     text,   -- null | pending | funded | deployed | failed
+  add column if not exists starknet_status     text,   -- null | pending | deployed | failed (older rows: funded)
   add column if not exists starknet_tx         text,
   add column if not exists starknet_error      text,
   add column if not exists starknet_updated_at timestamptz;
