@@ -13,6 +13,7 @@ import sys
 from decimal import Decimal, InvalidOperation
 
 from starknet_py.net.account.account import Account
+from starknet_py.net.client_errors import ClientError
 from starknet_py.net.client_models import Call
 from starknet_py.net.models import StarknetChainId
 from starknet_py.net.signer.stark_curve_signer import KeyPair
@@ -55,10 +56,16 @@ async def main() -> None:
         sys.exit("STARKNET_RPC_URL is not Starknet Sepolia. Nothing sent.")
     if to == sender:
         sys.exit("That is the sending account itself. Nothing sent.")
+    # A Google wallet's address is fixed before its account is on chain, which
+    # happens on the player's first action. STRK sent there early is safe, but
+    # nothing on chain can catch a wrong address, so the sender has to.
     try:
         await client().get_class_hash_at(to)
-    except Exception:
-        sys.exit("No account exists at that address yet. Nothing sent.")
+        is_new = False
+    except ClientError as e:
+        if "contract not found" not in str(e).lower():
+            sys.exit(f"Could not check that address: {e}. Nothing sent.")
+        is_new = True
 
     have = await balance(sender)
     print("Network  Starknet Sepolia (test)")
@@ -67,11 +74,17 @@ async def main() -> None:
     print(f"Amount   {strk(amount)}")
     if have - amount < KEEP:
         sys.exit(f"That would leave less than {strk(KEEP)} for network fees. Nothing sent.")
+    if is_new:
+        print("\nNo account is on chain at that address yet. That is normal for a new")
+        print("Google wallet. If the address is wrong, the STRK is lost: compare it")
+        print("with the Starknet address on the game's Wallet page.\n")
     if args.dry_run:
         print("Dry run: nothing sent.")
         return
     if not keys.starknet_owner_private_key:
         sys.exit("STARKNET_OWNER_PRIVATE_KEY is not set in .env")
+    if is_new and input("Last 6 characters of the address on the Wallet page: ").strip().lower() != to[-6:]:
+        sys.exit("That does not match. Nothing sent.")
     if input("Type yes to send: ").strip().lower() != "yes":
         sys.exit("Nothing sent.")
 
